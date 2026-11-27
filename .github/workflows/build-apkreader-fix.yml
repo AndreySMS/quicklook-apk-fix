@@ -43,12 +43,17 @@ jobs:
     - name: Apply the fix
       shell: pwsh
       run: |
+        Write-Host "Files in apkreader before the fix:"
+        Get-ChildItem apkreader -File | Select-Object Name
+        Get-ChildItem apkreader -File | Where-Object { $_.Extension -in '.csproj', '.sln', '.slnx' } | Remove-Item -Force
         Copy-Item apkreader-fix/ApkInfoHandler.cs apkreader/ApkReader/ApkInfoHandler.cs -Force
         Copy-Item apkreader-fix/QuickLook.ApkReader.csproj apkreader/QuickLook.ApkReader.csproj -Force
+        Write-Host "Files in apkreader after the fix:"
+        Get-ChildItem apkreader -File | Select-Object Name
 
     - name: Build the fixed library
       shell: pwsh
-      run: dotnet build apkreader -c Release
+      run: dotnet build apkreader/QuickLook.ApkReader.csproj -c Release
 
     - name: Build the test program against the fixed library
       shell: pwsh
