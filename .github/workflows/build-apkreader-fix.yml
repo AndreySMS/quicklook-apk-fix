@@ -1,0 +1,109 @@
+name: build-apkreader-fix
+
+# Builds QuickLook.ApkReader 2.1.0 with a fix for resource aliases
+# (e.g. the app label being "@string/x" that points to another string),
+# tests it on every .apk file in this repository and publishes the DLL.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Get the original library from NuGet
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force orig | Out-Null
+        @'
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <OutputType>Exe</OutputType>
+            <TargetFramework>net462</TargetFramework>
+          </PropertyGroup>
+          <ItemGroup>
+            <PackageReference Include="QuickLook.ApkReader" Version="2.1.0" />
+          </ItemGroup>
+        </Project>
+        '@ | Set-Content orig/orig.csproj
+        'class P { static void Main() {} }' | Set-Content orig/P.cs
+        dotnet build orig -c Release
+        Copy-Item orig/bin/Release/net462/QuickLook.ApkReader.dll original-QuickLook.ApkReader.dll
+
+    - name: Decompile the original library
+      shell: pwsh
+      run: |
+        dotnet tool install -g ilspycmd
+        $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+        ilspycmd -p -o apkreader original-QuickLook.ApkReader.dll
+
+    - name: Apply the fix
+      shell: pwsh
+      run: |
+        Copy-Item apkreader-fix/ApkInfoHandler.cs apkreader/ApkReader/ApkInfoHandler.cs -Force
+        Copy-Item apkreader-fix/QuickLook.ApkReader.csproj apkreader/QuickLook.ApkReader.csproj -Force
+
+    - name: Build the fixed library
+      shell: pwsh
+      run: dotnet build apkreader -c Release
+
+    - name: Build the test program against the fixed library
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force diag | Out-Null
+        @'
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <OutputType>Exe</OutputType>
+            <TargetFramework>net462</TargetFramework>
+            <LangVersion>latest</LangVersion>
+          </PropertyGroup>
+          <ItemGroup>
+            <Reference Include="QuickLook.ApkReader">
+              <HintPath>..\apkreader\bin\Release\net462\QuickLook.ApkReader.dll</HintPath>
+            </Reference>
+          </ItemGroup>
+        </Project>
+        '@ | Set-Content diag/diag.csproj
+        @'
+        using System;
+        using System.IO;
+
+        foreach (var path in Directory.GetFiles(args[0], "*.apk", SearchOption.AllDirectories))
+        {
+            Console.WriteLine("=== " + path);
+            try
+            {
+                var info = new ApkReader.ApkReader().Read(path);
+                Console.WriteLine("PackageName   : " + info.PackageName);
+                Console.WriteLine("VersionName   : " + info.VersionName + " (" + info.VersionCode + ")");
+                Console.WriteLine("Label         : " + info.Label);
+                Console.WriteLine("Min/Target SDK: " + info.MinSdkVersion + " / " + info.TargetSdkVersion);
+                Console.WriteLine("HasIcon       : " + info.HasIcon);
+                Console.WriteLine("Icons         : " + (info.Icons == null ? "null" : string.Join(" | ", info.Icons.Values)));
+                Console.WriteLine("Abis          : " + (info.Abis == null ? "null" : string.Join(",", info.Abis)));
+                Console.WriteLine("Permissions   : " + (info.Permissions == null ? "null" : info.Permissions.Count.ToString()));
+                Console.WriteLine("RESULT: OK");
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("RESULT: EXCEPTION");
+                Console.WriteLine(e.ToString());
+            }
+        }
+        '@ | Set-Content diag/Program.cs
+        dotnet build diag -c Release
+
+    - name: Test on the APK files of this repository
+      shell: pwsh
+      run: ./diag/bin/Release/net462/diag.exe "$env:GITHUB_WORKSPACE"
+
+    - name: Upload the fixed library
+      uses: actions/upload-artifact@v4
+      with:
+        name: QuickLook.ApkReader-fixed
+        path: apkreader/bin/Release/net462/QuickLook.ApkReader.dll
+        if-no-files-found: error
