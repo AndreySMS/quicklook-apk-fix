@@ -5,20 +5,37 @@ on:
 
 jobs:
   diagnose:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Create the diagnostic program
-      shell: bash
+    - name: Create the diagnostic program (.NET Framework, like QuickLook)
+      shell: pwsh
       run: |
-        dotnet new console -n diag -f net8.0 -o diag
-        cd diag
-        dotnet add package QuickLook.ApkReader --version 2.1.0
-        cat > Program.cs <<'EOF'
+        New-Item -ItemType Directory -Force diag | Out-Null
+        @'
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <OutputType>Exe</OutputType>
+            <TargetFramework>net462</TargetFramework>
+            <LangVersion>latest</LangVersion>
+          </PropertyGroup>
+          <ItemGroup>
+            <PackageReference Include="QuickLook.ApkReader" Version="2.1.0" />
+          </ItemGroup>
+        </Project>
+        '@ | Set-Content diag/diag.csproj
+        @'
         using System;
         using System.IO;
+
+        var asm = typeof(ApkReader.PublicValuesReader).Assembly;
+        Console.WriteLine("CLR: " + Environment.Version);
+        Console.WriteLine("Library: " + asm.Location);
+        Console.WriteLine("Resources: " + string.Join(" | ", asm.GetManifestResourceNames()));
+        try { Console.WriteLine("PublicValues loaded: " + ApkReader.PublicValuesReader.Values.Count); }
+        catch (Exception e) { Console.WriteLine("PublicValues FAILED: " + e.Message); }
 
         foreach (var path in Directory.GetFiles(args[0], "*.apk", SearchOption.AllDirectories))
         {
@@ -42,25 +59,9 @@ jobs:
                 Console.WriteLine(e.ToString());
             }
         }
-        EOF
+        '@ | Set-Content diag/Program.cs
+        dotnet build diag -c Release
 
     - name: Run on the APK files of this repository
-      shell: bash
-      run: dotnet run --project diag -c Release -- "$GITHUB_WORKSPACE"
-
-    - name: Decompile the library
-      continue-on-error: true
-      shell: bash
-      run: |
-        dotnet tool install -g ilspycmd
-        export PATH="$PATH:$HOME/.dotnet/tools"
-        DLL=$(find ~/.nuget/packages/quicklook.apkreader/2.1.0/lib -name "QuickLook.ApkReader.dll" | head -1)
-        echo "$DLL"
-        ilspycmd -p -o decompiled "$DLL"
-
-    - name: Upload decompiled library
-      uses: actions/upload-artifact@v4
-      with:
-        name: ApkReader-decompiled
-        path: decompiled
-        if-no-files-found: warn
+      shell: pwsh
+      run: ./diag/bin/Release/net462/diag.exe "$env:GITHUB_WORKSPACE"
