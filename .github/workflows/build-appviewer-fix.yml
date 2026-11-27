@@ -37,8 +37,11 @@ jobs:
     - name: Restore NuGet packages
       run: nuget restore QuickLook.sln
 
-    - name: Build
-      run: msbuild /m /p:BuildInParallel=true /p:Configuration=Release QuickLook.sln
+    - name: Build only the AppViewer plugin
+      shell: pwsh
+      run: |
+        $root = (Get-Location).Path + "\"
+        msbuild QuickLook.Plugin\QuickLook.Plugin.AppViewer\QuickLook.Plugin.AppViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
 
     - name: Show result
       shell: pwsh
