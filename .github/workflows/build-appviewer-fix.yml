@@ -1,0 +1,52 @@
+name: build-appviewer-fix
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+    - name: Check out QuickLook 4.5.0 (official sources)
+      uses: actions/checkout@v4
+      with:
+        repository: QL-Win/QuickLook
+        ref: 4.5.0
+        submodules: recursive
+        fetch-depth: 0
+
+    - name: Check out this repository (fixed files)
+      uses: actions/checkout@v4
+      with:
+        path: fix-repo
+
+    - name: Apply the fix
+      shell: pwsh
+      run: |
+        $dst = "QuickLook.Plugin/QuickLook.Plugin.AppViewer/PackageParsers/Apk"
+        Copy-Item fix-repo/fix/*.cs $dst -Force
+        Get-ChildItem $dst | Select-Object Name, Length
+
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Set up NuGet
+      uses: nuget/setup-nuget@v2
+
+    - name: Restore NuGet packages
+      run: nuget restore QuickLook.sln
+
+    - name: Build
+      run: msbuild /m /p:BuildInParallel=true /p:Configuration=Release QuickLook.sln
+
+    - name: Show result
+      shell: pwsh
+      run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer | Select-Object Name, Length, LastWriteTime
+
+    - name: Upload the plugin
+      uses: actions/upload-artifact@v4
+      with:
+        name: QuickLook.Plugin.AppViewer-fixed
+        path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer/
+        if-no-files-found: error
