@@ -1,5 +1,9 @@
 name: build-appviewer-fix
 
+# Builds the QuickLook 4.5.0 AppViewer plugin with all fixes:
+#  - fix/      APK/AAB: no more empty card when the app icon is not a .png
+#  - dmg-fix/  DMG: APFS volumes and LZFSE compressed images (managed readers, no native lzfse.dll needed)
+
 on:
   workflow_dispatch:
 
@@ -21,12 +25,13 @@ jobs:
       with:
         path: fix-repo
 
-    - name: Apply the fix
+    - name: Apply the fixes
       shell: pwsh
       run: |
-        $dst = "QuickLook.Plugin/QuickLook.Plugin.AppViewer/PackageParsers/Apk"
-        Copy-Item fix-repo/fix/*.cs $dst -Force
-        Get-ChildItem $dst | Select-Object Name, Length
+        $plugin = "QuickLook.Plugin/QuickLook.Plugin.AppViewer/PackageParsers"
+        Copy-Item fix-repo/fix/*.cs "$plugin/Apk" -Force
+        Copy-Item fix-repo/dmg-fix/*.cs "$plugin/Dmg" -Force
+        Get-ChildItem "$plugin/Apk", "$plugin/Dmg" | Select-Object Name, Length
 
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v2
