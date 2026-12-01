@@ -239,19 +239,8 @@ public sealed class ApfsContainer
     }
 }
 
-public sealed class ApfsDirectoryEntry
-{
-    public string Name { get; set; }
-
-    public ulong Id { get; set; }
-
-    public bool IsDirectory { get; set; }
-
-    public bool IsFile { get; set; }
-}
-
 /// <summary>A volume of an APFS container.</summary>
-public sealed class ApfsVolume
+public sealed class ApfsVolume : IDmgFileSystem
 {
     public const ulong RootDirectoryId = 2;
 
@@ -284,16 +273,18 @@ public sealed class ApfsVolume
 
     public string Name { get; }
 
+    public ulong RootId => RootDirectoryId;
+
     /// <summary>True if the volume is encrypted (its contents cannot be read).</summary>
     public bool IsEncrypted { get; }
 
     /// <summary>Lists the children of a directory.</summary>
-    public List<ApfsDirectoryEntry> ListDirectory(ulong directoryId)
+    public List<DmgFsEntry> ListDirectory(ulong directoryId)
     {
         var records = new List<KeyValuePair<byte[], byte[]>>();
         Search(_rootTreePaddr, directoryId, 9, records, 0);
 
-        var list = new List<ApfsDirectoryEntry>();
+        var list = new List<DmgFsEntry>();
         foreach (var record in records)
         {
             byte[] key = record.Key;
@@ -318,7 +309,7 @@ public sealed class ApfsVolume
             }
 
             int type = (value[16] | (value[17] << 8)) & 0xf;
-            list.Add(new ApfsDirectoryEntry
+            list.Add(new DmgFsEntry
             {
                 Name = name,
                 Id = UdifImage.LittleEndian64(value, 0),
@@ -331,16 +322,9 @@ public sealed class ApfsVolume
         return list;
     }
 
-    /// <summary>Finds a child of a directory by name (case-insensitive); null if there is none.</summary>
-    public ApfsDirectoryEntry FindChild(ulong directoryId, string name)
+    public byte[] ReadFile(DmgFsEntry entry, long maxSize)
     {
-        foreach (var entry in ListDirectory(directoryId))
-        {
-            if (string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
-                return entry;
-        }
-
-        return null;
+        return ReadFile(entry.Id, maxSize);
     }
 
     /// <summary>Reads a whole (small) file. Returns null if it cannot be read.</summary>

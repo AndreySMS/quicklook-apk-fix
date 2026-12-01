@@ -27,7 +27,7 @@ public class DmgArchive : IDisposable
 
     public HfsPlusFileSystem FileSystem { get; set; }
 
-    /// <summary>The contents, if they have already been read (used for the entries of APFS volumes).</summary>
+    /// <summary>The contents, if they have already been read (used for the entries read by the managed readers).</summary>
     public byte[] Bytes { get; set; }
 
     public void Dispose()

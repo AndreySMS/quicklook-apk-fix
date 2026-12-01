@@ -86,7 +86,7 @@ public class DmgReader : IDisposable
     {
         // DiscUtils cannot read APFS (nor LZFSE compressed images without the native lzfse.dll),
         // so images with an APFS volume are read by the managed readers first.
-        if (TryOpenApfs(path))
+        if (TryOpenManaged(path, apfsOnly: true))
         {
             ExtractProperties();
             return;
@@ -140,6 +140,11 @@ public class DmgReader : IDisposable
             ProcessHelper.WriteLog(e.ToString());
         }
 
+        // If DiscUtils could not find the application (for example because its bzip2 decoder failed on a valid image),
+        // the managed HFS+ reader is tried.
+        if (InfoPlistDict.Count == 0)
+            TryOpenManaged(path, apfsOnly: false);
+
         ExtractProperties();
     }
 
@@ -147,6 +152,13 @@ public class DmgReader : IDisposable
     {
         {
             if (InfoPlistDict.TryGetValue("CFBundleDisplayName", out object value) && value is string stringValue)
+            {
+                DisplayName = stringValue;
+            }
+        }
+        {
+            // Many applications have only CFBundleName
+            if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out object value) && value is string stringValue)
             {
                 DisplayName = stringValue;
             }
@@ -214,9 +226,10 @@ public class DmgReader : IDisposable
         }
     }
 
-    private bool TryOpenApfs(string path)
+    // Reads the image with the managed readers (APFS, and HFS+ unless apfsOnly is set).
+    private bool TryOpenManaged(string path, bool apfsOnly)
     {
-        bool apfsFound = false;
+        bool volumeFound = false;
 
         try
         {
@@ -226,29 +239,34 @@ public class DmgReader : IDisposable
             foreach (var partition in UdifImage.FindPartitions(disk))
             {
                 using var stream = new PartialStream(disk, partition.Offset, partition.Length);
-                if (!ApfsContainer.IsApfs(stream))
-                    continue;
 
-                apfsFound = true;
-                var container = new ApfsContainer(stream);
-                foreach (var volume in container.Volumes)
+                if (ApfsContainer.IsApfs(stream))
                 {
-                    if (volume.IsEncrypted)
-                        continue;
-
-                    if (ReadApfsApp(volume))
+                    volumeFound = true;
+                    var container = new ApfsContainer(stream);
+                    foreach (var volume in container.Volumes)
                     {
-                        VolumeLabel = volume.Name;
-                        return true;
+                        if (!volume.IsEncrypted && ReadApp(volume))
+                            return true;
+                    }
+                }
+                else if (!apfsOnly)
+                {
+                    var hfs = HfsPlusVolume.TryOpen(stream);
+                    if (hfs is not null)
+                    {
+                        volumeFound = true;
+                        if (ReadApp(hfs))
+                            return true;
                     }
                 }
             }
         }
         catch (Exception e)
         {
-            // Images that this reader does not understand (e.g. bzip2 or LZMA compressed chunks) are not an error:
-            // the DiscUtils based reader is tried next.
-            if (apfsFound)
+            // Images that this reader does not understand (e.g. LZMA compressed chunks) are not an error: the DiscUtils
+            // based reader is used for them. Failures on a volume that was recognized are logged.
+            if (volumeFound)
                 ProcessHelper.WriteLog(e.ToString());
             else
                 Debug.WriteLine(e);
@@ -267,18 +285,18 @@ public class DmgReader : IDisposable
     }
 
     // Finds the first application bundle (breadth first, so the shallowest one wins) and reads its Info.plist and icon.
-    // Everything is read here, because the image is closed when TryOpenApfs returns.
-    private bool ReadApfsApp(ApfsVolume volume)
+    // Everything is read here, because the image is closed when TryOpenManaged returns.
+    private bool ReadApp(IDmgFileSystem fileSystem)
     {
         var queue = new Queue<DirectoryItem>();
-        queue.Enqueue(new DirectoryItem(ApfsVolume.RootDirectoryId, string.Empty, 0));
+        queue.Enqueue(new DirectoryItem(fileSystem.RootId, string.Empty, 0));
 
         int listings = 0;
         while (queue.Count > 0 && listings++ < 500)
         {
             var directory = queue.Dequeue();
 
-            foreach (var entry in volume.ListDirectory(directory.Id))
+            foreach (var entry in fileSystem.ListDirectory(directory.Id))
             {
                 if (!entry.IsDirectory)
                     continue;
@@ -287,8 +305,12 @@ public class DmgReader : IDisposable
 
                 if (entry.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (ReadApfsApp(volume, entry, entryPath))
+                    if (ReadApp(fileSystem, entry, entryPath))
+                    {
+                        if (string.IsNullOrEmpty(VolumeLabel))
+                            VolumeLabel = fileSystem.Name;
                         return true;
+                    }
                 }
                 else if (directory.Depth < 2 && !entry.Name.StartsWith("."))
                 {
@@ -300,19 +322,24 @@ public class DmgReader : IDisposable
         return false;
     }
 
-    private bool ReadApfsApp(ApfsVolume volume, ApfsDirectoryEntry app, string appPath)
+    private bool ReadApp(IDmgFileSystem fileSystem, DmgFsEntry app, string appPath)
     {
-        var contents = volume.FindChild(app.Id, "Contents");
+        var contents = fileSystem.FindChild(app.Id, "Contents");
         if (contents is null || !contents.IsDirectory)
             return false;
 
-        var plist = volume.FindChild(contents.Id, "Info.plist");
+        var plist = fileSystem.FindChild(contents.Id, "Info.plist");
         if (plist is null || !plist.IsFile)
             return false;
 
-        byte[] data = volume.ReadFile(plist.Id, 16 * 1024 * 1024);
+        byte[] data = fileSystem.ReadFile(plist, 16 * 1024 * 1024);
         if (data is null || Plist.ReadPlist(data) is not Dictionary<string, object> dict)
             return false;
+
+        // Whatever a previous (failed) attempt may have left behind is replaced.
+        foreach (var archive in Archives.Values)
+            archive.Dispose();
+        Archives.Clear();
 
         InfoPlistDict = dict;
         ContentsEntry = $@"{appPath}\Contents";
@@ -326,10 +353,10 @@ public class DmgReader : IDisposable
             && iconFileValue is string iconFile
             && !string.IsNullOrWhiteSpace(iconFile))
         {
-            var resources = volume.FindChild(contents.Id, "Resources");
+            var resources = fileSystem.FindChild(contents.Id, "Resources");
             if (resources is not null && resources.IsDirectory)
             {
-                foreach (var file in volume.ListDirectory(resources.Id))
+                foreach (var file in fileSystem.ListDirectory(resources.Id))
                 {
                     if (!file.IsFile || !file.Name.StartsWith($"{iconFile}.", StringComparison.OrdinalIgnoreCase))
                         continue;
@@ -339,7 +366,7 @@ public class DmgReader : IDisposable
                     Archives[entry] = new DmgArchive()
                     {
                         Entry = entry,
-                        Bytes = volume.ReadFile(file.Id, 64 * 1024 * 1024),
+                        Bytes = fileSystem.ReadFile(file, 64 * 1024 * 1024),
                     };
                     break;
                 }

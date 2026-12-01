@@ -26,8 +26,8 @@ using System.Xml.Linq;
 namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 
 /// <summary>
-/// Minimal reader of Apple UDIF disk images (.dmg). It supports the zero-fill, raw, zlib and LZFSE chunk types,
-/// which covers the images created by hdiutil (UDRW, UDZO, ULFO). Unsupported chunk types (bzip2, LZMA, ADC)
+/// Minimal reader of Apple UDIF disk images (.dmg). It supports the zero-fill, raw, zlib, bzip2 and LZFSE chunk types,
+/// which covers the images created by hdiutil (UDRW, UDZO, UDBZ, ULFO). Unsupported chunk types (LZMA, ADC)
 /// are reported with a <see cref="NotSupportedException" />, so the caller can fall back to another reader.
 /// </summary>
 public sealed class UdifImage : IDisposable
@@ -244,7 +244,7 @@ public sealed class UdifImage : IDisposable
 
                 if (run.DiskLength == 0)
                     continue;
-                if (type != 0 && type != 1 && type != 2 && type != 0x80000005 && type != 0x80000007)
+                if (type != 0 && type != 1 && type != 2 && type != 0x80000005 && type != 0x80000006 && type != 0x80000007)
                     throw new NotSupportedException("Unsupported UDIF chunk type 0x" + type.ToString("x"));
                 if (run.DiskLength > MaxRunLength)
                     throw new NotSupportedException("UDIF chunk is too large.");
@@ -349,6 +349,12 @@ public sealed class UdifImage : IDisposable
                         break;
                     total += n;
                 }
+            }
+            else if (run.Type == 0x80000006)
+            {
+                int n = Bzip2Decoder.Decode(comp, 0, comp.Length, data, 0, data.Length);
+                if (n != data.Length)
+                    throw new InvalidDataException("bzip2 chunk has an unexpected size.");
             }
             else if (run.Type == 0x80000007)
             {
