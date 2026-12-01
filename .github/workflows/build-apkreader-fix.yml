@@ -3,6 +3,7 @@ name: build-apkreader-fix
 # Builds QuickLook.ApkReader 2.1.0 with fixes for:
 #  - resource aliases (e.g. the app label is "@string/x" pointing to another string)
 #  - manifests protected by packers (padded attributes + decoy attributes with invalid names)
+#  - resource tables with chunks the reader does not know (e.g. the library chunk 0x203)
 # tests it on every .apk file in this repository and publishes the DLL.
 
 on:
@@ -48,6 +49,7 @@ jobs:
         Copy-Item apkreader-fix/ApkInfoHandler.cs apkreader/ApkReader/ApkInfoHandler.cs -Force
         Copy-Item apkreader-fix/ResXmlParser.cs apkreader/ApkReader/ResXmlParser.cs -Force
         Copy-Item apkreader-fix/BinaryXmlConvert.cs apkreader/ApkReader/BinaryXmlConvert.cs -Force
+        Copy-Item apkreader-fix/ArscReader.cs apkreader/ApkReader/ArscReader.cs -Force
         Copy-Item apkreader-fix/QuickLook.ApkReader.csproj apkreader/QuickLook.ApkReader.csproj -Force
         Get-ChildItem apkreader -File | Select-Object Name
 
