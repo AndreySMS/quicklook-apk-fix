@@ -99,6 +99,8 @@ public class DmgReader : IDisposable
             return;
         }
 
+        Exception discUtilsError = null;
+
         try
         {
             // Find the first (and supposedly, only, HFS partition)
@@ -137,13 +139,16 @@ public class DmgReader : IDisposable
         }
         catch (Exception e)
         {
-            ProcessHelper.WriteLog(e.ToString());
+            discUtilsError = e;
         }
 
         // If DiscUtils could not find the application (for example because its bzip2 decoder failed on a valid image),
-        // the managed HFS+ reader is tried.
-        if (InfoPlistDict.Count == 0)
-            TryOpenManaged(path, apfsOnly: false);
+        // the managed HFS+ reader is tried. The DiscUtils error is only logged if that does not help either.
+        if (InfoPlistDict.Count == 0 && TryOpenManaged(path, apfsOnly: false))
+            discUtilsError = null;
+
+        if (discUtilsError is not null)
+            ProcessHelper.WriteLog(discUtilsError.ToString());
 
         ExtractProperties();
     }
