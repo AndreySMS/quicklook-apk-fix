@@ -35,7 +35,7 @@ public static class ApkParser
             {
                 VersionName = baseInfo.VersionName,
                 VersionCode = baseInfo.VersionCode,
-                TargetSdkVersion = ApiLevel.Create(baseInfo.TargetSdkVersion).ToString(),
+                TargetSdkVersion = ApiLevel.Create(baseInfo.TargetSdkVersion ?? baseInfo.MinSdkVersion).ToString(),
                 Permissions = baseInfo.Permissions,
                 PackageName = baseInfo.PackageName,
                 MinSdkVersion = ApiLevel.Create(baseInfo.MinSdkVersion).ToString(),
