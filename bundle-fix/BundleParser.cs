@@ -89,7 +89,7 @@ public static class BundleParser
         {
             if (baseApk.Method == 0)
                 return ZipDirectory.Open(file, baseApk);
-            inflated ??= ZipDirectory.ReadAll(file, baseApk, 1L << 30);
+            inflated ??= ZipDirectory.ReadAll(file, baseApk, 256L * 1024 * 1024); // QuickLook is a 32-bit process
             return new MemoryStream(inflated, false);
         };
 
