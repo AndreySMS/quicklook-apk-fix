@@ -1,8 +1,9 @@
 name: build-appviewer-fix
 
 # Builds the QuickLook 4.5.0 AppViewer plugin with all fixes:
-#  - fix/      APK/AAB: no more empty card when the app icon is not a .png
-#  - dmg-fix/  DMG: APFS volumes and LZFSE compressed images (managed readers, no native lzfse.dll needed)
+#  - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
+#  - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
+#  - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
 
 on:
   workflow_dispatch:
@@ -28,10 +29,14 @@ jobs:
     - name: Apply the fixes
       shell: pwsh
       run: |
-        $plugin = "QuickLook.Plugin/QuickLook.Plugin.AppViewer/PackageParsers"
-        Copy-Item fix-repo/fix/*.cs "$plugin/Apk" -Force
-        Copy-Item fix-repo/dmg-fix/*.cs "$plugin/Dmg" -Force
-        Get-ChildItem "$plugin/Apk", "$plugin/Dmg" | Select-Object Name, Length
+        $plugin = "QuickLook.Plugin/QuickLook.Plugin.AppViewer"
+        Copy-Item fix-repo/fix/*.cs "$plugin/PackageParsers/Apk" -Force
+        Copy-Item fix-repo/dmg-fix/*.cs "$plugin/PackageParsers/Dmg" -Force
+        Copy-Item fix-repo/bundle-fix/BundleParser.cs "$plugin/PackageParsers/Apk" -Force
+        Copy-Item fix-repo/bundle-fix/ApiLevel.cs "$plugin/PackageParsers/Apk" -Force
+        Copy-Item fix-repo/bundle-fix/Plugin.cs "$plugin/Plugin.cs" -Force
+        Copy-Item fix-repo/bundle-fix/ApkInfoPanel.xaml.cs "$plugin/InfoPanels/ApkInfoPanel.xaml.cs" -Force
+        Get-ChildItem "$plugin/PackageParsers/Apk", "$plugin/PackageParsers/Dmg" | Select-Object Name, Length
 
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v2
