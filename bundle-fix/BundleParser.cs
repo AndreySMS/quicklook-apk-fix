@@ -65,9 +65,12 @@ public static class BundleParser
 
             info ??= new ApkInfo { ABIs = MergeAbis([], entries) };
 
-            // The icon of the bundle itself (xapk) if the base APK has no usable one
-            if (info.Logo == null)
-                info.Logo = ReadBundleIcon(file, entries, metadata);
+            // The icon file of the bundle itself (icon.png of .apkm / .xapk) is preferred: it is a ready image, while the
+            // launcher icon of the base APK is often a WebP or an XML (which cannot be shown) or has a low resolution.
+            // If the bundle has no icon, the icon of the base APK is used.
+            byte[] bundleIcon = ReadBundleIcon(file, entries, metadata);
+            if (bundleIcon != null && (info.Logo == null || IconRank(bundleIcon) <= IconRank(info.Logo)))
+                info.Logo = bundleIcon;
             if (info.Logo != null && !info.HasIcon)
                 info.Icon = "icon";
         }
@@ -157,13 +160,31 @@ public static class BundleParser
         return null;
     }
 
+    // 0: formats that every Windows can show (PNG, JPEG, GIF, BMP), 1: WebP (needs a codec), 2: anything else
+    private static int IconRank(byte[] image)
+    {
+        if (image == null || image.Length < 12)
+            return 2;
+
+        bool png = image[0] == 0x89 && image[1] == 0x50 && image[2] == 0x4e && image[3] == 0x47;
+        bool jpeg = image[0] == 0xff && image[1] == 0xd8;
+        bool gif = image[0] == 'G' && image[1] == 'I' && image[2] == 'F';
+        bool bmp = image[0] == 'B' && image[1] == 'M';
+        if (png || jpeg || gif || bmp)
+            return 0;
+
+        bool webp = image[0] == 'R' && image[1] == 'I' && image[2] == 'F' && image[3] == 'F'
+                    && image[8] == 'W' && image[9] == 'E' && image[10] == 'B' && image[11] == 'P';
+        return webp ? 1 : 2;
+    }
+
     private static byte[] ReadBundleIcon(Stream file, List<ZipDirectory.Entry> entries, Dictionary<string, object> metadata)
     {
         var candidates = new List<string>();
         string named = GetString(metadata, "icon");
         if (!string.IsNullOrEmpty(named))
             candidates.Add(named);
-        candidates.AddRange(["icon.png", "icon.webp", "icon.jpg", "icon.jpeg"]);
+        candidates.AddRange(["icon.png", "icon.jpg", "icon.jpeg", "icon.webp"]);
 
         foreach (string candidate in candidates)
         {
