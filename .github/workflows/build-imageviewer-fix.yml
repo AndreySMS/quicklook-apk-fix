@@ -13,10 +13,11 @@ jobs:
     - name: Setup MSBuild
       uses: microsoft/setup-msbuild@v2
 
-    - name: Clone upstream QuickLook
-      shell: pwsh
-      run: |
-        git clone --depth 1 https://github.com upstream
+    - name: Checkout upstream QuickLook
+      uses: actions/checkout@v4
+      with:
+        repository: QL-Win/QuickLook
+        path: upstream
 
     - name: Apply fix
       shell: pwsh
