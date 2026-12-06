@@ -23,12 +23,20 @@ jobs:
       shell: pwsh
       run: |
         Copy-Item imageviewer-fix/Plugin.cs upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Plugin.cs -Force
+        if (-not (Test-Path upstream/GitVersion.cs)) {
+            @'
+        using System.Reflection;
+        [assembly: AssemblyVersion("4.0.0.0")]
+        [assembly: AssemblyFileVersion("4.0.0.0")]
+        [assembly: AssemblyInformationalVersion("4.0.0")]
+        '@ | Set-Content upstream/GitVersion.cs
+        }
 
     - name: Restore and Build ImageViewer
       shell: pwsh
       run: |
         cd upstream
-        msbuild QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /t:Restore,Build /p:Configuration=Release /p:Platform=AnyCPU '/p:DefineConstants=TRACE%3BUSESVGSKIA' /m
+        msbuild QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /t:Restore,Build /p:Configuration=Release /p:Platform=AnyCPU '/p:DefineConstants=TRACE%3BUSESVGSKIA' /p:PreBuildEvent="" /m
 
     - name: Collect built DLL
       shell: pwsh
@@ -46,4 +54,3 @@ jobs:
         name: QuickLook.Plugin.ImageViewer-fixed
         path: QuickLook.Plugin.ImageViewer.dll
         if-no-files-found: error
-
