@@ -13,7 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// along with this program.  If not, see <http://gnu.org>.
 
 using QuickLook.Common.Helpers;
 using QuickLook.Common.Plugin;
@@ -26,7 +26,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace QuickLook.Plugin.ImageViewer;
 
@@ -36,7 +38,7 @@ public sealed partial class Plugin : IViewer, IMoreMenu
     [
         ".apng", ".ari", ".arw", ".avif", ".ani",
         ".bay", ".bmp",
-        ".cr2", ".cr3", ".crw", ".cur", ".clip",
+        ".cap", ".cr2", ".cr3", ".crw", ".cur", ".clip",
         ".dcr", ".dcs", ".dds", ".dng", ".drf", ".dcm", ".dicom",
         ".eip", ".emf", ".erf", ".exr", ".excalidraw",
         ".fff",
@@ -63,6 +65,7 @@ public sealed partial class Plugin : IViewer, IMoreMenu
 
     private IWebImagePanel _ipWeb;
     private IWebMetaProvider _metaWeb;
+    private bool _isNonImageCap;
 
     public int Priority => 0;
 
@@ -70,14 +73,7 @@ public sealed partial class Plugin : IViewer, IMoreMenu
 
     public void Init()
     {
-        // Option of UseColorProfile:
-        // Default is False (disable color profile conversion)
-        // Note that enabling this feature will slow down image previewing, especially on large images.
         var useColorProfile = SettingHelper.Get("UseColorProfile", false, "QuickLook.Plugin.ImageViewer");
-
-        // Option of UseNativeProvider:
-        // Default is True (disable precise colors and choose faster response)
-        // Note that disabling this feature may slightly slow down image previewing but you can get precise colors.
         var useNativeProvider = SettingHelper.Get("UseNativeProvider", true, "QuickLook.Plugin.ImageViewer");
 
         AnimatedImage.AnimatedImage.Providers.Add(
@@ -133,17 +129,9 @@ public sealed partial class Plugin : IViewer, IMoreMenu
         if (AmbiguousExtensionHelper.IsAmbiguousExtension(path))
             return AmbiguousExtensionHelper.GetRoute(path) == AmbiguousExtensionHelper.Route.Image;
 
-        // .cap can be either a Ventura/GEM image or a UEFI/ASUS BIOS capsule / network capture.
-        // Only handle it as an image if its header actually matches a supported image format.
-        if (path.EndsWith(".cap", StringComparison.OrdinalIgnoreCase))
-            return IsValidCapImage(path);
-
-        // Disabled due mishandling text file types e.g., "*.config".
-        // Only check extension for well known image and animated image types.
         if (WellKnownExtensions.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
             return true;
 
-        // For files without extensions, check magic numbers for common image formats
         if (!Path.HasExtension(path))
         {
             return IsImageByMagicNumber(path);
@@ -171,7 +159,7 @@ public sealed partial class Plugin : IViewer, IMoreMenu
             if (bytesRead < 16)
                 return false;
 
-            // Ventura / GEM IMG header: version (1 or 2) + header length in words (usually 8 or 9) in big-endian
+            // Ventura / GEM IMG header
             if ((buffer[0] == 0x00 && (buffer[1] == 0x01 || buffer[1] == 0x02)) &&
                 (buffer[2] == 0x00 && (buffer[3] >= 0x08 && buffer[3] <= 0x18)))
             {
@@ -212,64 +200,46 @@ public sealed partial class Plugin : IViewer, IMoreMenu
             if (bytesRead < bmpSignature.Length)
                 return false;
 
-            // PNG: 89 50 4E 47 0D 0A 1A 0A
             if (bytesRead >= pngSignature.Length &&
                  buffer.AsSpan(0, pngSignature.Length).SequenceEqual(pngSignature))
-            {
                 return true;
-            }
 
-            // JPEG: FF D8 FF
             if (bytesRead >= jpegSignature.Length &&
                 buffer.AsSpan(0, jpegSignature.Length).SequenceEqual(jpegSignature))
-            {
                 return true;
-            }
 
-            // GIF: GIF87a or GIF89a
             if (bytesRead >= gif87Signature.Length &&
                 (buffer.AsSpan(0, gif87Signature.Length).SequenceEqual(gif87Signature) ||
                  buffer.AsSpan(0, gif89Signature.Length).SequenceEqual(gif89Signature)))
-            {
                 return true;
-            }
 
-            // BMP: BM
             if (bytesRead >= bmpSignature.Length &&
                 buffer.AsSpan(0, bmpSignature.Length).SequenceEqual(bmpSignature))
-            {
                 return true;
-            }
 
-            // WebP: RIFF....WEBP
             if (bytesRead >= 12 &&
                 buffer.AsSpan(0, webpRiffSignature.Length).SequenceEqual(webpRiffSignature) &&
                 buffer.AsSpan(8, webpWebpSignature.Length).SequenceEqual(webpWebpSignature))
-            {
                 return true;
-            }
 
             return false;
         }
-        catch (IOException ex)
+        catch
         {
-            ProcessHelper.WriteLog($"IO error while checking image magic number for {path}: {ex.Message}");
-            return false;
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            ProcessHelper.WriteLog($"Access denied while checking image magic number for {path}: {ex.Message}");
-            return false;
-        }
-        catch (Exception ex)
-        {
-            ProcessHelper.WriteLog($"Unexpected error while checking image magic number for {path}: {ex}");
             return false;
         }
     }
 
     public void Prepare(string path, ContextObject context)
     {
+        _isNonImageCap = path.EndsWith(".cap", StringComparison.OrdinalIgnoreCase) && !IsValidCapImage(path);
+        if (_isNonImageCap)
+        {
+            context.PreferredSize = new Size(460, 220);
+            context.Theme = (Themes)SettingHelper.Get("LastTheme", 1, "QuickLook.Plugin.ImageViewer");
+            return;
+        }
+
         if (WebHandler.TryPrepare(path, context, out _metaWeb))
             return;
 
@@ -289,34 +259,13 @@ public sealed partial class Plugin : IViewer, IMoreMenu
     {
         _currentPath = path;
 
-        if (WebHandler.TryView(path, context, _metaWeb, out _ipWeb))
-            return;
-
-        _ip = new ImagePanel(context, _meta);
-        var size = _meta.GetSize();
-
-        context.ViewerContent = _ip;
-        context.Title = size.IsEmpty
-            ? $"{Path.GetFileName(path)}"
-            : $"{size.Width}×{size.Height}: {Path.GetFileName(path)}";
-
-        _ip.ImageUriSource = ImageHelper.FilePathToFileUrl(path);
-
-        // Load the custom cursor into the preview panel
-        if (new[] { ".cur", ".ani" }.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+        if (_isNonImageCap)
         {
-            _ip.Cursor = CursorProvider.GetCursor(path) ?? Cursors.Arrow;
-        }
-    }
+            var fi = new FileInfo(path);
+            var sizeMb = fi.Exists ? $"{fi.Length / (1024.0 * 1024.0):F2} MB ({fi.Length:N0} bytes)" : "Unknown size";
+            var modified = fi.Exists ? fi.LastWriteTime.ToString("g") : "";
 
-    public void Cleanup()
-    {
-        GC.SuppressFinalize(this);
-
-        _ip?.Dispose();
-        _ip = null;
-
-        _ipWeb?.Dispose();
-        _ipWeb = null;
-    }
-}
+            var panel = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
