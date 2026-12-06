@@ -58,20 +58,13 @@ public sealed partial class Plugin : IViewer, IMoreMenu
         ".x3f", ".xcf", ".xbm", ".xpm",
     ]);
 
-    private enum CapFileType
-    {
-        Image,
-        FirmwareCapsule,
-        Other
-    }
-
     private ImagePanel _ip;
     private string _currentPath;
     private MetaProvider _meta;
 
     private IWebImagePanel _ipWeb;
     private IWebMetaProvider _metaWeb;
-    private CapFileType _capType;
+    private bool _isNonImageCap;
 
     public int Priority => 0;
 
@@ -146,60 +139,77 @@ public sealed partial class Plugin : IViewer, IMoreMenu
         return false;
     }
 
-    private static CapFileType DetectCapFileType(string path)
+    private static bool IsValidCapImage(string path)
     {
         if (IsImageByMagicNumber(path))
-            return CapFileType.Image;
+            return true;
 
         try
         {
             if (!File.Exists(path))
-                return CapFileType.Other;
+                return false;
 
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             if (fs.Length < 16)
-                return CapFileType.Other;
+                return false;
 
-            var buffer = new byte[32];
+            var buffer = new byte[16];
             var bytesRead = fs.Read(buffer, 0, buffer.Length);
             if (bytesRead < 16)
-                return CapFileType.Other;
+                return false;
 
-            // 1. Ventura / GEM IMG header
+            // Ventura / GEM IMG header
             if ((buffer[0] == 0x00 && (buffer[1] == 0x01 || buffer[1] == 0x02)) &&
                 (buffer[2] == 0x00 && (buffer[3] >= 0x08 && buffer[3] <= 0x18)))
             {
-                return CapFileType.Image;
+                return true;
             }
 
-            // 2. EFI / UEFI Capsule GUIDs (little-endian first 16 bytes)
-            // EFI_CAPSULE_GUID: {3B6686BD-0D76-4030-B70E-B5519E2FC5A0} -> BD 86 66 3B 76 0D 30 40
-            // EFI_FIRMWARE_MANAGEMENT_CAPSULE_ID_GUID: {6DCBD5ED-E82D-4C44-BDA1-7194199AD92A} -> ED D5 CB 6D 2D E8 44 4C
-            // APTIO_CAPSULE_GUID (AMI / ASUS): {4A3CA68B-7723-48FB-803D-578CC1FEC44D} -> 8B A6 3C 4A 23 77 FB 48
-            ReadOnlySpan<byte> efiCap1 = [0xBD, 0x86, 0x66, 0x3B, 0x76, 0x0D, 0x30, 0x40];
-            ReadOnlySpan<byte> efiCap2 = [0xED, 0xD5, 0xCB, 0x6D, 0x2D, 0xE8, 0x44, 0x4C];
-            ReadOnlySpan<byte> amiAptioCap = [0x8B, 0xA6, 0x3C, 0x4A, 0x23, 0x77, 0xFB, 0x48];
-
-            var header8 = buffer.AsSpan(0, 8);
-            if (header8.SequenceEqual(efiCap1) ||
-                header8.SequenceEqual(efiCap2) ||
-                header8.SequenceEqual(amiAptioCap))
-            {
-                return CapFileType.FirmwareCapsule;
-            }
-
-            // 3. Intel Flash Descriptor signature at offset 0x10 (5A A5 F0 0F)
-            if (bytesRead >= 20 &&
-                buffer[16] == 0x5A && buffer[17] == 0xA5 && buffer[18] == 0xF0 && buffer[19] == 0x0F)
-            {
-                return CapFileType.FirmwareCapsule;
-            }
-
-            return CapFileType.Other;
+            return false;
         }
         catch
         {
-            return CapFileType.Other;
+            return false;
+        }
+    }
+
+    private static bool IsBiosCapsule(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return false;
+
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length < 32)
+                return false;
+
+            var buffer = new byte[32];
+            var bytesRead = fs.Read(buffer, 0, buffer.Length);
+            if (bytesRead < 32)
+                return false;
+
+            // EFI_CAPSULE_GUID: BD86663B-760D-406E-827B-4851D75A021C (3B 66 86 BD 0D 76 6E 40)
+            ReadOnlySpan<byte> efiCapsule = [0x3B, 0x66, 0x86, 0xBD, 0x0D, 0x76, 0x6E, 0x40];
+            // EFI_FIRMWARE_MANAGEMENT_CAPSULE_ID_GUID: 6DCBD5ED-E82D-4C44-BDA1-7194199AD92A (ED D5 CB 6D 2D E8 44 4C)
+            ReadOnlySpan<byte> fmpCapsule = [0xED, 0xD5, 0xCB, 0x6D, 0x2D, 0xE8, 0x44, 0x4C];
+            // AMI / ASUS APTIO_CAPSULE_GUID: 4A3CA68B-7723-48FB-803D-578CC1FEC44D (8B A6 3C 4A 23 77 FB 48)
+            ReadOnlySpan<byte> aptioCapsule = [0x8B, 0xA6, 0x3C, 0x4A, 0x23, 0x77, 0xFB, 0x48];
+            // Intel Flash Descriptor signature at offset 16: 5A A5 F0 0F
+            ReadOnlySpan<byte> intelFd = [0x5A, 0xA5, 0xF0, 0x0F];
+
+            var span = buffer.AsSpan(0, 8);
+            if (span.SequenceEqual(efiCapsule) || span.SequenceEqual(fmpCapsule) || span.SequenceEqual(aptioCapsule))
+                return true;
+
+            if (buffer.AsSpan(16, 4).SequenceEqual(intelFd))
+                return true;
+
+            return false;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -261,11 +271,8 @@ public sealed partial class Plugin : IViewer, IMoreMenu
 
     public void Prepare(string path, ContextObject context)
     {
-        _capType = path.EndsWith(".cap", StringComparison.OrdinalIgnoreCase)
-            ? DetectCapFileType(path)
-            : CapFileType.Image;
-
-        if (_capType != CapFileType.Image)
+        _isNonImageCap = path.EndsWith(".cap", StringComparison.OrdinalIgnoreCase) && !IsValidCapImage(path);
+        if (_isNonImageCap)
         {
             context.PreferredSize = new Size(460, 220);
             context.Theme = (Themes)SettingHelper.Get("LastTheme", 1, "QuickLook.Plugin.ImageViewer");
@@ -291,12 +298,12 @@ public sealed partial class Plugin : IViewer, IMoreMenu
     {
         _currentPath = path;
 
-        if (_capType != CapFileType.Image)
+        if (_isNonImageCap)
         {
             var fi = new FileInfo(path);
             var sizeMb = fi.Exists ? $"{fi.Length / (1024.0 * 1024.0):F2} MB ({fi.Length:N0} bytes)" : "Unknown size";
             var modified = fi.Exists ? fi.LastWriteTime.ToString("g") : "";
-            var subtitle = _capType == CapFileType.FirmwareCapsule
+            var typeLabel = IsBiosCapsule(path)
                 ? "BIOS / Firmware Capsule (.CAP)"
                 : "Файл (.CAP) — не является изображением";
 
@@ -319,9 +326,7 @@ public sealed partial class Plugin : IViewer, IMoreMenu
 
             panel.Children.Add(new TextBlock
             {
-                Text = $"{subtitle}
-Размер: {sizeMb}
-Изменен: {modified}",
+                Text = $"{typeLabel}\nРазмер: {sizeMb}\nИзменен: {modified}",
                 FontSize = 13,
                 Opacity = 0.8,
                 TextAlignment = TextAlignment.Center,
