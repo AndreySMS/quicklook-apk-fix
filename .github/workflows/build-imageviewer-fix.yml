@@ -1,0 +1,43 @@
+name: build-imageviewer-fix
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Clone QuickLook repository
+      shell: pwsh
+      run: |
+        git clone --depth 1 https://github.com/QL-Win/QuickLook.git upstream
+
+    - name: Apply ImageViewer fix
+      shell: pwsh
+      run: |
+        Copy-Item imageviewer-fix/Plugin.cs upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Plugin.cs -Force
+
+    - name: Setup MSBuild
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Restore NuGet packages
+      shell: pwsh
+      run: |
+        nuget restore upstream/QuickLook.slnx
+
+    - name: Build QuickLook.Plugin.ImageViewer
+      shell: pwsh
+      run: |
+        msbuild upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /p:Configuration=Release /p:Platform="Any CPU" /m
+
+    - name: Upload the fixed plugin
+      uses: actions/upload-artifact@v4
+      with:
+        name: QuickLook.Plugin.ImageViewer-fixed
+        path: |
+          upstream/Build/Release/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.dll
+          upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/bin/Release/**/QuickLook.Plugin.ImageViewer.dll
+        if-no-files-found: error
