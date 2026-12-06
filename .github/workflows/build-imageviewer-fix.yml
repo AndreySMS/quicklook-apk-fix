@@ -28,7 +28,7 @@ jobs:
       shell: pwsh
       run: |
         cd upstream
-        msbuild QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /t:Restore,Build /p:Configuration=Release /p:Platform=AnyCPU /p:DefineConstants="TRACE;USESVGSKIA" /m
+        msbuild QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /t:Restore,Build /p:Configuration=Release /p:Platform=AnyCPU '/p:DefineConstants=TRACE%3BUSESVGSKIA' /m
 
     - name: Collect built DLL
       shell: pwsh
@@ -46,3 +46,4 @@ jobs:
         name: QuickLook.Plugin.ImageViewer-fixed
         path: QuickLook.Plugin.ImageViewer.dll
         if-no-files-found: error
+
