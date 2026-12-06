@@ -1,4 +1,4 @@
-// Copyright © 2017-2026 QL-Win Contributors
+﻿// Copyright © 2017-2026 QL-Win Contributors
 //
 // This file is part of QuickLook program.
 //
@@ -58,13 +58,20 @@ public sealed partial class Plugin : IViewer, IMoreMenu
         ".x3f", ".xcf", ".xbm", ".xpm",
     ]);
 
+    private enum CapFileType
+    {
+        Image,
+        FirmwareCapsule,
+        Other
+    }
+
     private ImagePanel _ip;
     private string _currentPath;
     private MetaProvider _meta;
 
     private IWebImagePanel _ipWeb;
     private IWebMetaProvider _metaWeb;
-    private bool _isNonImageCap;
+    private CapFileType _capType;
 
     public int Priority => 0;
 
@@ -139,37 +146,60 @@ public sealed partial class Plugin : IViewer, IMoreMenu
         return false;
     }
 
-    private static bool IsValidCapImage(string path)
+    private static CapFileType DetectCapFileType(string path)
     {
         if (IsImageByMagicNumber(path))
-            return true;
+            return CapFileType.Image;
 
         try
         {
             if (!File.Exists(path))
-                return false;
+                return CapFileType.Other;
 
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             if (fs.Length < 16)
-                return false;
+                return CapFileType.Other;
 
-            var buffer = new byte[16];
+            var buffer = new byte[32];
             var bytesRead = fs.Read(buffer, 0, buffer.Length);
             if (bytesRead < 16)
-                return false;
+                return CapFileType.Other;
 
-            // Ventura / GEM IMG header
+            // 1. Ventura / GEM IMG header
             if ((buffer[0] == 0x00 && (buffer[1] == 0x01 || buffer[1] == 0x02)) &&
                 (buffer[2] == 0x00 && (buffer[3] >= 0x08 && buffer[3] <= 0x18)))
             {
-                return true;
+                return CapFileType.Image;
             }
 
-            return false;
+            // 2. EFI / UEFI Capsule GUIDs (little-endian first 16 bytes)
+            // EFI_CAPSULE_GUID: {3B6686BD-0D76-4030-B70E-B5519E2FC5A0} -> BD 86 66 3B 76 0D 30 40
+            // EFI_FIRMWARE_MANAGEMENT_CAPSULE_ID_GUID: {6DCBD5ED-E82D-4C44-BDA1-7194199AD92A} -> ED D5 CB 6D 2D E8 44 4C
+            // APTIO_CAPSULE_GUID (AMI / ASUS): {4A3CA68B-7723-48FB-803D-578CC1FEC44D} -> 8B A6 3C 4A 23 77 FB 48
+            ReadOnlySpan<byte> efiCap1 = [0xBD, 0x86, 0x66, 0x3B, 0x76, 0x0D, 0x30, 0x40];
+            ReadOnlySpan<byte> efiCap2 = [0xED, 0xD5, 0xCB, 0x6D, 0x2D, 0xE8, 0x44, 0x4C];
+            ReadOnlySpan<byte> amiAptioCap = [0x8B, 0xA6, 0x3C, 0x4A, 0x23, 0x77, 0xFB, 0x48];
+
+            var header8 = buffer.AsSpan(0, 8);
+            if (header8.SequenceEqual(efiCap1) ||
+                header8.SequenceEqual(efiCap2) ||
+                header8.SequenceEqual(amiAptioCap))
+            {
+                return CapFileType.FirmwareCapsule;
+            }
+
+            // 3. Intel Flash Descriptor signature at offset 0x10 (5A A5 F0 0F)
+            if (bytesRead >= 20 &&
+                buffer[16] == 0x5A && buffer[17] == 0xA5 && buffer[18] == 0xF0 && buffer[19] == 0x0F)
+            {
+                return CapFileType.FirmwareCapsule;
+            }
+
+            return CapFileType.Other;
         }
         catch
         {
-            return false;
+            return CapFileType.Other;
         }
     }
 
@@ -231,8 +261,11 @@ public sealed partial class Plugin : IViewer, IMoreMenu
 
     public void Prepare(string path, ContextObject context)
     {
-        _isNonImageCap = path.EndsWith(".cap", StringComparison.OrdinalIgnoreCase) && !IsValidCapImage(path);
-        if (_isNonImageCap)
+        _capType = path.EndsWith(".cap", StringComparison.OrdinalIgnoreCase)
+            ? DetectCapFileType(path)
+            : CapFileType.Image;
+
+        if (_capType != CapFileType.Image)
         {
             context.PreferredSize = new Size(460, 220);
             context.Theme = (Themes)SettingHelper.Get("LastTheme", 1, "QuickLook.Plugin.ImageViewer");
@@ -258,11 +291,14 @@ public sealed partial class Plugin : IViewer, IMoreMenu
     {
         _currentPath = path;
 
-        if (_isNonImageCap)
+        if (_capType != CapFileType.Image)
         {
             var fi = new FileInfo(path);
             var sizeMb = fi.Exists ? $"{fi.Length / (1024.0 * 1024.0):F2} MB ({fi.Length:N0} bytes)" : "Unknown size";
             var modified = fi.Exists ? fi.LastWriteTime.ToString("g") : "";
+            var subtitle = _capType == CapFileType.FirmwareCapsule
+                ? "BIOS / Firmware Capsule (.CAP)"
+                : "Файл (.CAP) — не является изображением";
 
             var panel = new StackPanel
             {
@@ -283,7 +319,9 @@ public sealed partial class Plugin : IViewer, IMoreMenu
 
             panel.Children.Add(new TextBlock
             {
-                Text = $"BIOS / Firmware Capsule (.CAP)\nРазмер: {sizeMb}\nИзменен: {modified}",
+                Text = $"{subtitle}
+Размер: {sizeMb}
+Изменен: {modified}",
                 FontSize = 13,
                 Opacity = 0.8,
                 TextAlignment = TextAlignment.Center,
