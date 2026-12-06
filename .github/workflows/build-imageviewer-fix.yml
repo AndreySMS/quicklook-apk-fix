@@ -17,20 +17,19 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: QL-Win/QuickLook
+        ref: 688478dc
         path: upstream
 
     - name: Apply fix
       shell: pwsh
       run: |
         Copy-Item imageviewer-fix/Plugin.cs upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Plugin.cs -Force
-        if (-not (Test-Path upstream/GitVersion.cs)) {
-            @'
+        @'
         using System.Reflection;
-        [assembly: AssemblyVersion("4.0.0.0")]
-        [assembly: AssemblyFileVersion("4.0.0.0")]
-        [assembly: AssemblyInformationalVersion("4.0.0")]
+        [assembly: AssemblyVersion("4.6.0.0")]
+        [assembly: AssemblyFileVersion("4.6.0.0")]
+        [assembly: AssemblyInformationalVersion("4.6.0-2-g688478dc")]
         '@ | Set-Content upstream/GitVersion.cs
-        }
 
     - name: Restore and Build ImageViewer
       shell: pwsh
