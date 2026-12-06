@@ -13,7 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <http://gnu.org>.
+// along with this program.  If not, see <http://www.gnu.org>.
 
 using QuickLook.Common.Helpers;
 using QuickLook.Common.Plugin;
@@ -28,7 +28,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace QuickLook.Plugin.ImageViewer;
 
@@ -269,3 +268,60 @@ public sealed partial class Plugin : IViewer, IMoreMenu
             {
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(24)
+            };
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = Path.GetFileName(path),
+                FontSize = 18,
+                FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"BIOS / Firmware Capsule (.CAP)\nРазмер: {sizeMb}\nИзменен: {modified}",
+                FontSize = 13,
+                Opacity = 0.8,
+                TextAlignment = TextAlignment.Center,
+                LineHeight = 20
+            });
+
+            context.ViewerContent = panel;
+            context.Title = Path.GetFileName(path);
+            return;
+        }
+
+        if (WebHandler.TryView(path, context, _metaWeb, out _ipWeb))
+            return;
+
+        _ip = new ImagePanel(context, _meta);
+        var size = _meta.GetSize();
+
+        context.ViewerContent = _ip;
+        context.Title = size.IsEmpty
+            ? $"{Path.GetFileName(path)}"
+            : $"{size.Width}×{size.Height}: {Path.GetFileName(path)}";
+
+        _ip.ImageUriSource = ImageHelper.FilePathToFileUrl(path);
+
+        if (new[] { ".cur", ".ani" }.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+        {
+            _ip.Cursor = CursorProvider.GetCursor(path) ?? Cursors.Arrow;
+        }
+    }
+
+    public void Cleanup()
+    {
+        GC.SuppressFinalize(this);
+
+        _ip?.Dispose();
+        _ip = null;
+
+        _ipWeb?.Dispose();
+        _ipWeb = null;
+    }
+}
