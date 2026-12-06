@@ -10,34 +10,38 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    - name: Clone QuickLook repository
+    - name: Setup MSBuild
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Clone upstream QuickLook
       shell: pwsh
       run: |
-        git clone --depth 1 https://github.com/QL-Win/QuickLook.git upstream
+        git clone --depth 1 https://github.com upstream
 
-    - name: Apply ImageViewer fix
+    - name: Apply fix
       shell: pwsh
       run: |
         Copy-Item imageviewer-fix/Plugin.cs upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Plugin.cs -Force
 
-    - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v2
-
-    - name: Restore NuGet packages
+    - name: Restore and Build ImageViewer
       shell: pwsh
       run: |
-        nuget restore upstream/QuickLook.slnx
+        cd upstream
+        msbuild QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /t:Restore,Build /p:Configuration=Release /p:Platform=AnyCPU /p:DefineConstants="TRACE;USESVGSKIA" /m
 
-    - name: Build QuickLook.Plugin.ImageViewer
+    - name: Collect built DLL
       shell: pwsh
       run: |
-        msbuild upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.csproj /p:Configuration=Release /p:Platform="Any CPU" /m
+        $dll = Get-ChildItem -Path upstream -Recurse -Filter "QuickLook.Plugin.ImageViewer.dll" | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+        if (-not $dll) {
+            throw "QuickLook.Plugin.ImageViewer.dll not found!"
+        }
+        Write-Host "Found DLL at: $($dll.FullName)"
+        Copy-Item $dll.FullName QuickLook.Plugin.ImageViewer.dll -Force
 
     - name: Upload the fixed plugin
       uses: actions/upload-artifact@v4
       with:
         name: QuickLook.Plugin.ImageViewer-fixed
-        path: |
-          upstream/Build/Release/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.dll
-          upstream/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/bin/Release/**/QuickLook.Plugin.ImageViewer.dll
+        path: QuickLook.Plugin.ImageViewer.dll
         if-no-files-found: error
