@@ -1,54 +1,55 @@
 name: build-imageviewer-fix
-
-# Builds the ImageViewer plugin of QuickLook 4.6.0-2-g688478dc with one fix:
-# .cap files that are not Phase One RAW images (BIOS update capsules, packet captures, ...) are no longer
-# opened as images (no more "Failed to load image: decoder returned no frame").
-# Build options are the same as for the official build (in particular: no extra define constants).
-
+# Builds the ImageViewer plugin of QuickLook 4.6.0-13-ge64100e2 with fix:
+# - imageviewer-fix/  .cap files: distinguish Phase One RAW images from UEFI/BIOS firmware
 on:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-    - name: Check out QuickLook 4.6.0-2-g688478dc (official sources, the version that is installed)
-      uses: actions/checkout@v4
-      with:
-        repository: QL-Win/QuickLook
-        ref: 688478dc9beb38c1136510d2b1284454656718d4
-        submodules: recursive
-        fetch-depth: 0
+      - name: Check out QuickLook 4.6.0-13-ge64100e2 (official sources)
+        uses: actions/checkout@v4
+        with:
+          repository: QL-Win/QuickLook
+          ref: e64100e255fa2697b5e319ee1c75ec559b0ae09d
+          submodules: recursive
+          fetch-depth: 0
 
-    - name: Check out this repository (fixed file)
-      uses: actions/checkout@v4
-      with:
-        path: fix-repo
+      - name: Check out this repository (fixed files)
+        uses: actions/checkout@v4
+        with:
+          path: fix-repo
 
-    - name: Apply the fix
-      shell: pwsh
-      run: |
-        Copy-Item fix-repo/imageviewer-fix/AmbiguousExtensionHelper.cs QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Helpers/AmbiguousExtensionHelper.cs -Force
-        Get-Item QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Helpers/AmbiguousExtensionHelper.cs | Select-Object Name, Length
+      - name: Apply ImageViewer fix
+        shell: pwsh
+        run: |
+          $helpers = "QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Helpers"
+          if (Test-Path $helpers) {
+            Copy-Item fix-repo/imageviewer-fix/AmbiguousExtensionHelper.cs "$helpers/" -Force
+            Write-Host "Copied to $helpers"
+          } else {
+            Write-Error "Helpers directory not found at $helpers"
+            exit 1
+          }
+          Get-ChildItem "$helpers" | Select-Object Name, Length
 
-    - name: Add MSBuild to PATH
-      uses: microsoft/setup-msbuild@v3
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v3
 
-    # The packages are restored by the /restore switch of this command.
-    - name: Build only the ImageViewer plugin
-      shell: pwsh
-      run: |
-        $root = (Get-Location).Path + "\"
-        msbuild QuickLook.Plugin\QuickLook.Plugin.ImageViewer\QuickLook.Plugin.ImageViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
+      - name: Build only the ImageViewer plugin
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path + "\"
+          msbuild QuickLook.Plugin\QuickLook.Plugin.ImageViewer\QuickLook.Plugin.ImageViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
 
-    - name: Show result
-      shell: pwsh
-      run: Get-Item Build/Release/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.dll | Select-Object Name, Length, LastWriteTime
+      - name: Show result
+        shell: pwsh
+        run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.ImageViewer | Select-Object Name, Length, LastWriteTime
 
-    - name: Upload the plugin
-      uses: actions/upload-artifact@v4
-      with:
-        name: QuickLook.Plugin.ImageViewer-fixed
-        path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/QuickLook.Plugin.ImageViewer.dll
-        if-no-files-found: error
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickLook.Plugin.ImageViewer-fixed
+          path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.ImageViewer/
+          if-no-files-found: error
