@@ -9,11 +9,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0-13-ge64100e2 (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0 (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: e64100e2
+          ref: 4.6.0
           submodules: recursive
           fetch-depth: 0
 
@@ -48,3 +48,4 @@ jobs:
         with:
           name: QuickLook.Plugin.ArchiveViewer-fixed
           path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.ArchiveViewer/
+          if-no-files-found: error
