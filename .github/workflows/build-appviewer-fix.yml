@@ -1,5 +1,5 @@
 name: build-appviewer-fix
-# Builds the AppViewer plugin of QuickLook 4.6.0 with all fixes:
+# Builds the AppViewer plugin of QuickLook 4.6.0-13-ge64100e2 with all fixes:
 # - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
 # - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
 # - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
@@ -10,11 +10,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0 (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0-13-ge64100e2 (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: 4.6.0
+          ref: e64100e255fa2697b5e319ee1c75ec559b0ae09d
           submodules: recursive
           fetch-depth: 0
 
@@ -37,3 +37,20 @@ jobs:
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
+
+      - name: Build only the AppViewer plugin
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path + "\"
+          msbuild QuickLook.Plugin\QuickLook.Plugin.AppViewer\QuickLook.Plugin.AppViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
+
+      - name: Show result
+        shell: pwsh
+        run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer | Select-Object Name, Length, LastWriteTime
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickLook.Plugin.AppViewer-fixed
+          path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer/
+          if-no-files-found: error
