@@ -1,0 +1,51 @@
+name: build-archiveviewer-fix
+# Builds the ArchiveViewer plugin of QuickLook 4.6.0-2-g688478dc with the fix:
+# - archiveviewer-fix/ RAR/7z with "Encrypt file names": show a clear message
+#   instead of "Preview failed. See log for more details."
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out QuickLook 4.6.0-2-g688478dc (official sources, the version that is installed)
+        uses: actions/checkout@v4
+        with:
+          repository: QL-Win/QuickLook
+          ref: 688478dc9beb38c1136510d2b1284454656718d4
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Check out this repository (fixed files)
+        uses: actions/checkout@v4
+        with:
+          path: fix-repo
+
+      - name: Apply the fixes
+        shell: pwsh
+        run: |
+          $plugin = "QuickLook.Plugin/QuickLook.Plugin.ArchiveViewer"
+          Copy-Item fix-repo/archiveviewer-fix/ArchiveInfoPanel.xaml.cs "$plugin/ArchiveFile/ArchiveInfoPanel.xaml.cs" -Force
+          Get-ChildItem "$plugin/ArchiveFile" | Select-Object Name, Length
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v3
+
+      # The packages are restored by the /restore switch of this command (the solution is QuickLook.slnx in this version).
+      - name: Build only the ArchiveViewer plugin
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path + "\"
+          msbuild QuickLook.Plugin\QuickLook.Plugin.ArchiveViewer\QuickLook.Plugin.ArchiveViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
+
+      - name: Show result
+        shell: pwsh
+        run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.ArchiveViewer | Select-Object Name, Length, LastWriteTime
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickLook.Plugin.ArchiveViewer-fixed
+          path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.ArchiveViewer/
+          if-no-files-found: error
