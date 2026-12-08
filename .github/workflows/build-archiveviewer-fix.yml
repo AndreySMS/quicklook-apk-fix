@@ -9,11 +9,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0 (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0-13-ge64100e2 (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: 4.6.0
+          ref: e64100e255fa2697b5e319ee1c75ec559b0ae09d
           submodules: recursive
           fetch-depth: 0
 
@@ -32,7 +32,6 @@ jobs:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      # The packages are restored by the /restore switch of this command (the solution is QuickLook.slnx in this version).
       - name: Build only the ArchiveViewer plugin
         shell: pwsh
         run: |
