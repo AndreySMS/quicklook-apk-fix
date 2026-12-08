@@ -1,60 +1,39 @@
 name: build-appviewer-fix
-
-# Builds the AppViewer plugin of QuickLook 4.6.0-2-g688478dc with all fixes:
-#  - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
-#  - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
-#  - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
-
+# Builds the AppViewer plugin of QuickLook 4.6.0 with all fixes:
+# - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
+# - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
+# - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
 on:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-    - name: Check out QuickLook 4.6.0-2-g688478dc (official sources, the version that is installed)
-      uses: actions/checkout@v4
-      with:
-        repository: QL-Win/QuickLook
-        ref: 688478dc9beb38c1136510d2b1284454656718d4
-        submodules: recursive
-        fetch-depth: 0
+      - name: Check out QuickLook 4.6.0 (official sources, the version that is installed)
+        uses: actions/checkout@v4
+        with:
+          repository: QL-Win/QuickLook
+          ref: 4.6.0
+          submodules: recursive
+          fetch-depth: 0
 
-    - name: Check out this repository (fixed files)
-      uses: actions/checkout@v4
-      with:
-        path: fix-repo
+      - name: Check out this repository (fixed files)
+        uses: actions/checkout@v4
+        with:
+          path: fix-repo
 
-    - name: Apply the fixes
-      shell: pwsh
-      run: |
-        $plugin = "QuickLook.Plugin/QuickLook.Plugin.AppViewer"
-        Copy-Item fix-repo/fix/*.cs "$plugin/PackageParsers/Apk" -Force
-        Copy-Item fix-repo/dmg-fix/*.cs "$plugin/PackageParsers/Dmg" -Force
-        Copy-Item fix-repo/bundle-fix/BundleParser.cs "$plugin/PackageParsers/Apk" -Force
-        Copy-Item fix-repo/bundle-fix/ApiLevel.cs "$plugin/PackageParsers/Apk" -Force
-        Copy-Item fix-repo/bundle-fix/Plugin.cs "$plugin/Plugin.cs" -Force
-        Copy-Item fix-repo/bundle-fix/ApkInfoPanel.xaml.cs "$plugin/InfoPanels/ApkInfoPanel.xaml.cs" -Force
-        Get-ChildItem "$plugin/PackageParsers/Apk", "$plugin/PackageParsers/Dmg" | Select-Object Name, Length
+      - name: Apply the fixes
+        shell: pwsh
+        run: |
+          $plugin = "QuickLook.Plugin/QuickLook.Plugin.AppViewer"
+          Copy-Item fix-repo/fix/*.cs "$plugin/PackageParsers/Apk" -Force
+          Copy-Item fix-repo/dmg-fix/*.cs "$plugin/PackageParsers/Dmg" -Force
+          Copy-Item fix-repo/bundle-fix/BundleParser.cs "$plugin/PackageParsers/Apk" -Force
+          Copy-Item fix-repo/bundle-fix/ApiLevel.cs "$plugin/PackageParsers/Apk" -Force
+          Copy-Item fix-repo/bundle-fix/Plugin.cs "$plugin/Plugin.cs" -Force
+          Copy-Item fix-repo/bundle-fix/ApkInfoPanel.xaml.cs "$plugin/InfoPanels/ApkInfoPanel.xaml.cs" -Force
+          Get-ChildItem "$plugin/PackageParsers/Apk", "$plugin/PackageParsers/Dmg" | Select-Object Name, Length
 
-    - name: Add MSBuild to PATH
-      uses: microsoft/setup-msbuild@v3
-
-    # The packages are restored by the /restore switch of this command (the solution is QuickLook.slnx in this version).
-    - name: Build only the AppViewer plugin
-      shell: pwsh
-      run: |
-        $root = (Get-Location).Path + "\"
-        msbuild QuickLook.Plugin\QuickLook.Plugin.AppViewer\QuickLook.Plugin.AppViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
-
-    - name: Show result
-      shell: pwsh
-      run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer | Select-Object Name, Length, LastWriteTime
-
-    - name: Upload the plugin
-      uses: actions/upload-artifact@v4
-      with:
-        name: QuickLook.Plugin.AppViewer-fixed
-        path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer/
-        if-no-files-found: error
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v3
