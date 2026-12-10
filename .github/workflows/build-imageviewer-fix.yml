@@ -1,5 +1,5 @@
 name: build-imageviewer-fix
-# Builds the ImageViewer plugin of QuickLook 4.6.0-13-ge64100e2 with fix:
+# Builds the ImageViewer plugin of QuickLook 4.6.0-16-gade03c0e with fix:
 # - imageviewer-fix/  .cap files: distinguish Phase One RAW images from UEFI/BIOS firmware
 on:
   workflow_dispatch:
@@ -8,11 +8,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0-13-ge64100e2 (official sources)
+      - name: Check out QuickLook 4.6.0-16-gade03c0e (official sources)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: e64100e255fa2697b5e319ee1c75ec559b0ae09d
+          ref: ade03c0ea9dbc6dd8894365fc5c7d0b8839dc578
           submodules: recursive
           fetch-depth: 0
 
