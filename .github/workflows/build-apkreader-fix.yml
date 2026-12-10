@@ -1,116 +1,57 @@
-name: build-apkreader-fix
-
-# Builds QuickLook.ApkReader 2.1.0 with fixes for:
-#  - resource aliases (e.g. the app label is "@string/x" pointing to another string)
-#  - manifests protected by packers (padded attributes + decoy attributes with invalid names)
-#  - resource tables with chunks the reader does not know (e.g. the library chunk 0x203)
-# tests it on every .apk file in this repository and publishes the DLL.
-
+name: build-appviewer-fix
+# Builds the AppViewer plugin of QuickLook 4.6.0-16-gade03c0e with all fixes:
+# - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
+# - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
+# - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
 on:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-    - uses: actions/checkout@v4
+      - name: Check out QuickLook 4.6.0-16-gade03c0e (official sources, the version that is installed)
+        uses: actions/checkout@v4
+        with:
+          repository: QL-Win/QuickLook
+          ref: ade03c0ea9dbc6dd8894365fc5c7d0b8839dc578
+          submodules: recursive
+          fetch-depth: 0
 
-    - name: Get the original library from NuGet
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force orig | Out-Null
-        @'
-        <Project Sdk="Microsoft.NET.Sdk">
-          <PropertyGroup>
-            <OutputType>Exe</OutputType>
-            <TargetFramework>net462</TargetFramework>
-          </PropertyGroup>
-          <ItemGroup>
-            <PackageReference Include="QuickLook.ApkReader" Version="2.1.0" />
-          </ItemGroup>
-        </Project>
-        '@ | Set-Content orig/orig.csproj
-        'class P { static void Main() {} }' | Set-Content orig/P.cs
-        dotnet build orig -c Release
-        Copy-Item orig/bin/Release/net462/QuickLook.ApkReader.dll original-QuickLook.ApkReader.dll
+      - name: Check out this repository (fixed files)
+        uses: actions/checkout@v4
+        with:
+          path: fix-repo
 
-    - name: Decompile the original library
-      shell: pwsh
-      run: |
-        dotnet tool install -g ilspycmd
-        $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
-        ilspycmd -p -o apkreader original-QuickLook.ApkReader.dll
+      - name: Apply the fixes
+        shell: pwsh
+        run: |
+          $plugin = "QuickLook.Plugin/QuickLook.Plugin.AppViewer"
+          Copy-Item fix-repo/fix/*.cs "$plugin/PackageParsers/Apk" -Force
+          Copy-Item fix-repo/dmg-fix/*.cs "$plugin/PackageParsers/Dmg" -Force
+          Copy-Item fix-repo/bundle-fix/BundleParser.cs "$plugin/PackageParsers/Apk" -Force
+          Copy-Item fix-repo/bundle-fix/ApiLevel.cs "$plugin/PackageParsers/Apk" -Force
+          Copy-Item fix-repo/bundle-fix/Plugin.cs "$plugin/Plugin.cs" -Force
+          Copy-Item fix-repo/bundle-fix/ApkInfoPanel.xaml.cs "$plugin/InfoPanels/ApkInfoPanel.xaml.cs" -Force
+          Get-ChildItem "$plugin/PackageParsers/Apk", "$plugin/PackageParsers/Dmg" | Select-Object Name, Length
 
-    - name: Apply the fixes
-      shell: pwsh
-      run: |
-        Get-ChildItem apkreader -File | Where-Object { $_.Extension -in '.csproj', '.sln', '.slnx' } | Remove-Item -Force
-        Copy-Item apkreader-fix/ApkInfoHandler.cs apkreader/ApkReader/ApkInfoHandler.cs -Force
-        Copy-Item apkreader-fix/ResXmlParser.cs apkreader/ApkReader/ResXmlParser.cs -Force
-        Copy-Item apkreader-fix/BinaryXmlConvert.cs apkreader/ApkReader/BinaryXmlConvert.cs -Force
-        Copy-Item apkreader-fix/ArscReader.cs apkreader/ApkReader/ArscReader.cs -Force
-        Copy-Item apkreader-fix/QuickLook.ApkReader.csproj apkreader/QuickLook.ApkReader.csproj -Force
-        Get-ChildItem apkreader -File | Select-Object Name
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v3
 
-    - name: Build the fixed library
-      shell: pwsh
-      run: dotnet build apkreader/QuickLook.ApkReader.csproj -c Release
+      # The packages are restored by the /restore switch of this command (the solution is QuickLook.slnx in this version).
+      - name: Build only the AppViewer plugin
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path + "\"
+          msbuild QuickLook.Plugin\QuickLook.Plugin.AppViewer\QuickLook.Plugin.AppViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
 
-    - name: Build the test program against the fixed library
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force diag | Out-Null
-        @'
-        <Project Sdk="Microsoft.NET.Sdk">
-          <PropertyGroup>
-            <OutputType>Exe</OutputType>
-            <TargetFramework>net462</TargetFramework>
-            <LangVersion>latest</LangVersion>
-          </PropertyGroup>
-          <ItemGroup>
-            <Reference Include="QuickLook.ApkReader">
-              <HintPath>..\apkreader\bin\Release\net462\QuickLook.ApkReader.dll</HintPath>
-            </Reference>
-          </ItemGroup>
-        </Project>
-        '@ | Set-Content diag/diag.csproj
-        @'
-        using System;
-        using System.IO;
+      - name: Show result
+        shell: pwsh
+        run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer | Select-Object Name, Length, LastWriteTime
 
-        foreach (var path in Directory.GetFiles(args[0], "*.apk", SearchOption.AllDirectories))
-        {
-            Console.WriteLine("=== " + path);
-            try
-            {
-                var info = new ApkReader.ApkReader().Read(path);
-                Console.WriteLine("PackageName   : " + info.PackageName);
-                Console.WriteLine("VersionName   : " + info.VersionName + " (" + info.VersionCode + ")");
-                Console.WriteLine("Label         : " + info.Label);
-                Console.WriteLine("Min/Target SDK: " + info.MinSdkVersion + " / " + info.TargetSdkVersion);
-                Console.WriteLine("HasIcon       : " + info.HasIcon);
-                Console.WriteLine("Icons         : " + (info.Icons == null ? "null" : string.Join(" | ", info.Icons.Values)));
-                Console.WriteLine("Abis          : " + (info.Abis == null ? "null" : string.Join(",", info.Abis)));
-                Console.WriteLine("Permissions   : " + (info.Permissions == null ? "null" : info.Permissions.Count.ToString()));
-                Console.WriteLine("RESULT: OK");
-            }
-            catch (Exception e)
-            {
-                Console.WriteLine("RESULT: EXCEPTION");
-                Console.WriteLine(e.ToString());
-            }
-        }
-        '@ | Set-Content diag/Program.cs
-        dotnet build diag -c Release
-
-    - name: Test on the APK files of this repository
-      shell: pwsh
-      run: ./diag/bin/Release/net462/diag.exe "$env:GITHUB_WORKSPACE"
-
-    - name: Upload the fixed library
-      uses: actions/upload-artifact@v4
-      with:
-        name: QuickLook.ApkReader-fixed
-        path: apkreader/bin/Release/net462/QuickLook.ApkReader.dll
-        if-no-files-found: error
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickLook.Plugin.AppViewer-fixed
+          path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer/
+          if-no-files-found: error
