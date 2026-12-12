@@ -1,5 +1,5 @@
 name: build-archiveviewer-fix
-# Builds the ArchiveViewer plugin of QuickLook 4.6.0-16-gade03c0e with the fix:
+# Builds the ArchiveViewer plugin of QuickLook 4.6.0-16-gcabea8c2 with the fix:
 # - archiveviewer-fix/ RAR/7z with "Encrypt file names": show a clear message
 #   instead of "Preview failed. See log for more details."
 on:
@@ -9,11 +9,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0-16-gade03c0e (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0-16-gcabea8c2 (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: ade03c0ea9dbc6dd8894365fc5c7d0b8839dc578
+          ref: cabea8c240788cc28d89c8b419271fd2d8770444
           submodules: recursive
           fetch-depth: 0
 
