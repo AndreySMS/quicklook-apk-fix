@@ -1,92 +1,76 @@
-# QWEN.md — QuickLook personal fixes
+# Контекст проекта quicklook-apk-fix
 
-Контекст проекта для AI-ассистента. Репозиторий: `AndreySMS/quicklook-apk-fix`.
-Общение с пользователем — на русском. Комментарии в коде — на английском.
+## Что это за репозиторий
+Это НЕ форк QuickLook, а набор исправленных файлов. В GitHub Actions они накладываются
+поверх официальных исходников QL-Win/QuickLook, после чего собирается DLL нужного плагина.
+QuickLook распространяется под GPL-3.0; правки делаются для личного использования.
 
-## Что это за проект
+## Закреплённая версия upstream
+QuickLook v4.6.0-62-gf6843140
+SHA: f6843140801b72e27bb7a63760a563aa6e7b63de
+Все три workflow должны ссылаться на один и тот же SHA.
 
-Личные (некоммерческие) исправления для QuickLook (https://github.com/QL-Win/QuickLook, GPL-3.0).
-Это НЕ форк и НЕ PR автору: workflow в GitHub Actions берут закреплённый коммит upstream,
-накладывают исправленные `.cs`-файлы из этого репозитория, собирают ОДИН плагин и выкладывают
-артефакт. Пользователь вручную заменяет папку плагина в установленном QuickLook.
-
-## Источник истины о версии upstream
-
-- Закреплённая версия живёт ТОЛЬКО в поле `ref:` трёх workflow
-  (`.github/workflows/build-appviewer-fix.yml`, `build-archiveviewer-fix.yml`,
-  `build-imageviewer-fix.yml`). В этом файле версия НЕ дублируется и НЕ устаревает.
-- Базу для сравнения при обновлении брать из текущего `ref:` workflow, а не из памяти/документов.
-- `actions/checkout` требует ПОЛНЫЙ 40-символьный SHA. Короткий хеш падает с
-  "A branch or tag with the name ... could not be found".
-  Полный SHA: `https://api.github.com/repos/QL-Win/QuickLook/commits/<short>` → поле `sha`,
-  либо страница коммита → Copy full SHA.
-- НЕ использовать тег `4.6.0`: он СТАРШЕ установленной nightly-сборки пользователя.
-- Формат версии `v4.6.0-N-g<shortsha>` = git describe (N коммитов после тега 4.6.0).
-  N можно получить: `https://api.github.com/repos/QL-Win/QuickLook/compare/4.6.0...<fullSha>` → `ahead_by`.
-
-## Карта оверлеев: этот репозиторий → куда копируется в upstream
-
-Перекрываем ТОЛЬКО `.cs`-файлы. НИКОГДА не копировать `.csproj` и `.xaml` — они обязаны
-браться из upstream (пример: selectable metadata из PR #1722/#1282 живёт в upstream XAML
-и `Controls/SelectableTextBlock.*`; мы его не трогаем и получаем автоматически).
-
-| Здесь | Куда (внутри `QuickLook.Plugin/…`) |
+## Куда кладутся файлы (карта наложения)
+| Файл в этом репо | Путь в исходниках QuickLook |
 |---|---|
-| `fix/*.cs` (ApkParser, ApkIconReader, AabParser) | `QuickLook.Plugin.AppViewer/PackageParsers/Apk/` |
-| `dmg-fix/*.cs` (DmgReader, DmgArchive, DmgFileSystem, UdifImage, ApfsContainer, HfsPlusVolume, LzfseDecoder, Bzip2Decoder) | `QuickLook.Plugin.AppViewer/PackageParsers/Dmg/` |
-| `bundle-fix/BundleParser.cs`, `bundle-fix/ApiLevel.cs` | `QuickLook.Plugin.AppViewer/PackageParsers/Apk/` |
-| `bundle-fix/Plugin.cs` | `QuickLook.Plugin.AppViewer/Plugin.cs` |
-| `bundle-fix/ApkInfoPanel.xaml.cs` | `QuickLook.Plugin.AppViewer/InfoPanels/ApkInfoPanel.xaml.cs` |
-| `archiveviewer-fix/ArchiveInfoPanel.xaml.cs` | `QuickLook.Plugin.ArchiveViewer/ArchiveFile/ArchiveInfoPanel.xaml.cs` |
-| `imageviewer-fix/AmbiguousExtensionHelper.cs` | `QuickLook.Plugin.ImageViewer/Helpers/` |
-| `apkreader-fix/*` | НЕ собирается workflow. Относится к внешней библиотеке ApkReader 2.1.0.0 (в upstream не менялась). Хранится для справки; не включать в сборку без явной просьбы. |
+| fix/*.cs | QuickLook.Plugin/QuickLook.Plugin.AppViewer/PackageParsers/Apk/ |
+| dmg-fix/*.cs | QuickLook.Plugin/QuickLook.Plugin.AppViewer/PackageParsers/Dmg/ |
+| bundle-fix/BundleParser.cs | .../PackageParsers/Apk/ |
+| bundle-fix/ApiLevel.cs | .../PackageParsers/Apk/ |
+| bundle-fix/Plugin.cs | QuickLook.Plugin/QuickLook.Plugin.AppViewer/Plugin.cs |
+| bundle-fix/ApkInfoPanel.xaml.cs | .../InfoPanels/ApkInfoPanel.xaml.cs |
+| archiveviewer-fix/ArchiveInfoPanel.xaml.cs | QuickLook.Plugin/QuickLook.Plugin.ArchiveViewer/ArchiveFile/ |
+| imageviewer-fix/AmbiguousExtensionHelper.cs | QuickLook.Plugin/QuickLook.Plugin.ImageViewer/Helpers/ |
+| apkreader-fix/*.cs | библиотека ApkReader — СЕЙЧАС НЕ ПРИМЕНЯЕТСЯ (upstream не менялся, 2.1.0.0) |
 
-## Суть фиксов — поведение, которое НЕЛЬЗЯ потерять при слиянии с upstream
+Копируются ТОЛЬКО .cs-файлы. .xaml и .csproj всегда берутся из upstream — иначе
+затираются его улучшения (например, selectable metadata из PR #1722/#1282).
 
-- `fix/`: иконка APK/AAB не роняет превью. `ApkIconReader.TryRead(zip, icons)` перебирает
-  `.png/.webp/.jpg/.jpeg`, проверяет `entry == null`, никогда не бросает исключений;
-  при отсутствии иконки метаданные всё равно показываются. В `ApkParser.Parse`:
-  `TargetSdkVersion = ApiLevel.Create(baseInfo.TargetSdkVersion ?? baseInfo.MinSdkVersion)`.
-- `bundle-fix/`: `.xapk / .apks / .apkm` показываются как APK. Расширения добавлены в `_extensions`
-  и в switch-выражения `Prepare`/`View` в `Plugin.cs`; в `ApkInfoPanel.xaml.cs` ветка
-  `".xapk" or ".apks" or ".apkm" => BundleParser.Parse(path)`. `ConfirmPath` срезает суффикс `.1`.
-- `dmg-fix/`: managed-фолбэк, когда DiscUtils не читает образ. В `DmgReader.Open`:
-  сначала `TryOpenManaged(path, apfsOnly: true)` (APFS), затем DiscUtils; если `InfoPlistDict` пуст —
-  `TryOpenManaged(path, apfsOnly: false)` (HFS+). Поддержка LZFSE/bzip2 без нативных dll.
-  В `ExtractProperties` фолбэк `CFBundleName`, если нет `CFBundleDisplayName`.
-- `archiveviewer-fix/`: RAR/7z с «Encrypt file names». В `BeginLoadArchive` ОТДЕЛЬНЫЙ
-  `catch (CryptographicException e) when (e.Message.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0)`
-  ДО общего `catch (Exception)`. Это штатная ситуация: в лог (`ProcessHelper.WriteLog`) НЕ писать,
-  только `Debug.WriteLine(e)`; показать `lblLoading.Content = "Password-protected archive (file names are encrypted)"`
-  и вернуться ДО установки `LoadPercent = 100` (иначе сетка загрузки скроется).
-- `imageviewer-fix/`: маршрутизация `.cap`. В `AmbiguousExtensions` добавлен `.cap`;
-  `GetRoute` для `.cap` возвращает `IsPhaseOneRaw(path) ? Route.Image : Route.Unknown`
-  (прошивки BIOS/капсулы не должны открываться как битая картинка). `IsPhaseOneRaw`: TIFF-магия
-  `II*\0`/`MM\0*` или маркеры `IIII`/`MMMM` в первых 32 байтах. `.mdc` — как в upstream.
+## Суть фиксов
+- fix/ApkParser.cs — TargetSdkVersion ?? MinSdkVersion; иконка читается через
+  ApkIconReader.TryRead. Upstream падает с NullReferenceException, если иконка
+  адаптивная (.xml) или отсутствует, и теряет все метаданные.
+- fix/ApkIconReader.cs — новый файл: перебирает .png/.webp/.jpg/.jpeg, никогда не бросает.
+- dmg-fix/* — managed-читалки (UdifImage, ApfsContainer, HfsPlusVolume, LzfseDecoder,
+  Bzip2Decoder). DmgReader.TryOpenManaged вызывается, когда DiscUtils не берёт APFS
+  или LZFSE/bzip2-сжатый образ; плюс fallback на CFBundleName.
+- bundle-fix/Plugin.cs + BundleParser.cs — поддержка .xapk / .apks / .apkm.
+- bundle-fix/ApkInfoPanel.xaml.cs — отличается от upstream ОДНОЙ строкой в switch:
+  ".xapk" or ".apks" or ".apkm" => BundleParser.Parse(path).
+- archiveviewer-fix/ArchiveInfoPanel.xaml.cs — отдельный catch CryptographicException
+  (фильтр when по слову "password") перед общим catch. RAR/7z с «Шифровать имена файлов»:
+  показываем «Password-protected archive (file names are encrypted)» и НЕ пишем в лог.
+- imageviewer-fix/AmbiguousExtensionHelper.cs — добавлено .cap + IsPhaseOneRaw,
+  чтобы прошивки BIOS не открывались как битые картинки.
+- apkreader-fix/* — padding атрибутов, пропуск неизвестных ARSC-чанков, ResolveAlias,
+  отбрасывание невалидных XML-имён атрибутов (защита от упаковщиков APK).
 
-## Workflow и сборка
+## Правила GitHub Actions
+- ref: ТОЛЬКО полный 40-символьный SHA. Короткие хеши (e64100e2) и тег 4.6.0 — НЕ работают,
+  сборка падала. Тег 4.6.0 к тому же СТАРШЕ нужных коммитов.
+- Сборка одного проекта:
+  msbuild QuickLook.Plugin\<Plugin>\<Plugin>.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
+- Артефакт лежит в Build/Release/QuickLook.Plugin/<Plugin>/
+- Warning «Node.js 20 is deprecated» — игнорировать, на сборку не влияет.
 
-Три файла: `build-appviewer-fix.yml`, `build-archiveviewer-fix.yml`, `build-imageviewer-fix.yml`.
-Триггер: `workflow_dispatch`. Шаблон шагов:
-1. `actions/checkout@v4`: `repository: QL-Win/QuickLook`, `ref: <ПОЛНЫЙ SHA>`,
-   `submodules: recursive`, `fetch-depth: 0`.
-2. `actions/checkout@v4` этого репозитория в `path: fix-repo`.
-3. `Copy-Item` оверлеев по карте выше (`-Force`); листинг для проверки.
-4. `microsoft/setup-msbuild@v3`.
-5. Сборка ТОЛЬКО csproj плагина (решение в этих версиях — `QuickLook.slnx`, не собирать целиком):
-   `$root = (Get-Location).Path + "\"; msbuild QuickLook.Plugin\<Plugin>\<Plugin>.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"`
-6. Листинг `Build/Release/QuickLook.Plugin/<Plugin>/`.
-7. `actions/upload-artifact@v4`: имя `QuickLook.Plugin.<Plugin>-fixed`,
-   path `Build/Release/QuickLook.Plugin/<Plugin>/`, `if-no-files-found: error`.
+## Как обновляться на новую версию QuickLook
+1. Открыть compare/<старый SHA>...<новый SHA>, вкладка Files changed,
+   отфильтровать по AppViewer / ArchiveViewer / ImageViewer.
+2. Если изменились только .csproj / .xaml / Translations.config — наши файлы править НЕ нужно,
+   достаточно обновить SHA и комментарии в трёх workflow.
+3. Если изменился .cs, который мы подменяем, — взять НОВУЮ upstream-версию за основу
+   и перенести наши правки поверх (не наоборот!).
+4. Новые upstream-файлы (например Controls/SelectableTextBlock.*) копировать не нужно —
+   они приходят вместе с checkout.
+5. Фильтрация большого diff в PowerShell:
+   Select-String -Path 'путь\diff.txt' -Pattern '^diff --git a/(QuickLook\.Plugin\.(AppViewer|ArchiveViewer|ImageViewer))' | ForEach-Object { $_.Line }
 
-Предупреждение раннера «Node.js 20 is deprecated …» — информационное, на сборку не влияет.
+## Установка собранного плагина
+Заменить папку в %LOCALAPPDATA%\QuickLook\Plugins\<Plugin>\, полностью выйти из QuickLook
+(иконка в трее) и запустить заново.
 
-## Установка и регрессионная проверка
-
-Установка: заменить `%LOCALAPPDATA%\QuickLook\Plugins\<Plugin>\` содержимым артефакта,
-полностью выйти из QuickLook (трей) и запустить снова.
-Проверять после каждой пересборки:
-- APK с не-png иконкой (webp/xml/отсутствует) → карточка с метаданными, не пустая и не «Preview failed».
-- `.xapk / .apks / .apkm` → отображаются как APK.
-- DMG с APFS / LZFSE / bzip2 → имя, версия, иконка читаются.
-- RAR с «Encrypt file names» → надпись про
+## Стиль работы
+- Комментарии в коде — на английском, в стиле upstream; copyright-заголовки сохранять.
+- Ответы пользователю — на русском.
+- Не менять форматирование upstream без необходимости: файлы подменяются целиком,
+  лишний шум усложняет сравнение с следующей версией.
