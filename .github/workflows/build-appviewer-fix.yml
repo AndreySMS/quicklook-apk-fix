@@ -1,5 +1,5 @@
 name: build-appviewer-fix
-# Builds the AppViewer plugin of QuickLook 4.6.0-55-gfe5fe730 with all fixes:
+# Builds the AppViewer plugin of QuickLook 4.6.0-62-gf6843140 with all fixes:
 # - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
 # - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
 # - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
@@ -11,11 +11,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0-55-gfe5fe730 (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0-62-gf6843140 (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: fe5fe730e35fe49e43ae862f74f6dd27195eef0a
+          ref: f6843140801b72e27bb7a63760a563aa6e7b63de
           submodules: recursive
           fetch-depth: 0
 
