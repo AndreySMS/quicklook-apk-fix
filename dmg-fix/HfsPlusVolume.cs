@@ -50,9 +50,10 @@ public sealed class HfsPlusVolume : IDmgFileSystem
 
         _extentsFork = ForkData.Read(header, 192);
         ForkData catalogFork = ForkData.Read(header, 272);
-        ForkData attributesFork = ForkData.Read(header, 352);
+        // FIX: offset 432 is the attributes file. 352 is the allocation bitmap — reading that as a B-tree
+        // produced garbage and made xattr lookups (com.apple.decmpfs) fail.
+        ForkData attributesFork = ForkData.Read(header, 432);
 
-        // The extents overflow file is needed to find all extents of the catalog file (if it is fragmented).
         _extentsTree = new BTree(this, ResolveInline(_extentsFork));
         _catalog = new BTree(this, ResolveExtents(catalogFork, 4, 0));
         _attributes = new BTree(this, ResolveExtents(attributesFork, AttributesFileId, 0));
@@ -78,7 +79,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
 
     public ulong RootId => RootFolderId;
 
-    /// <summary>Opens the HFS+ volume of a partition, or returns null if the partition does not contain one.</summary>
     public static HfsPlusVolume TryOpen(Stream partition)
     {
         if (partition.Length < 2048)
@@ -89,7 +89,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
 
         if (signature == 0x4244)
         {
-            // HFS wrapper around an embedded HFS+ volume
             ushort embedSignature = (ushort)((header[124] << 8) | header[125]);
             if (embedSignature != 0x482B && embedSignature != 0x4858)
                 return null;
@@ -117,11 +116,10 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         var list = new List<DmgFsEntry>();
         uint parent = (uint)directoryId;
 
-        // Descend the index nodes to the first leaf that can contain the directory.
         uint node = _catalog.RootNode;
         byte[] data = _catalog.ReadNode(node);
         int guard = 0;
-        while (data[8] == 0) // index node
+        while (data[8] == 0)
         {
             if (guard++ > 32)
                 throw new InvalidDataException("HFS+ catalog is too deep.");
@@ -155,7 +153,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
             data = _catalog.ReadNode(node);
         }
 
-        // Scan the leaves.
         int nodesRead = 0;
         while (true)
         {
@@ -177,7 +174,7 @@ public sealed class HfsPlusVolume : IDmgFileSystem
 
                 int type = (short)((data[record] << 8) | data[record + 1]);
                 if (type != 1 && type != 2)
-                    continue; // thread records
+                    continue;
 
                 string name = Encoding.BigEndianUnicode.GetString(data, offset + 8, nameLength * 2);
                 var entry = new DmgFsEntry { Name = name };
@@ -220,7 +217,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         if (info == null)
             return null;
 
-        // Files of hdiutil-created HFS+ images are usually compressed with decmpfs.
         if (info.Compressed)
             return ReadDecmpfs(info, maxSize);
 
@@ -234,11 +230,11 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         return ReadExtents(extents, 0, (int)size);
     }
 
-    // Reads a file compressed with AppleFSCompression: the decmpfs header names the compression type
-    // (1 = inline in the xattr, 2 = plain resource fork, 3 = zlib in the resource fork, 4 = LZVN in the data fork).
+    // FIX: try data fork first, then resource fork, then xattr. The previous order checked the xattr
+    // first and returned null if it was missing, even when a perfectly valid cmpf header lived in the
+    // data fork of the file (which is the common case for Info.plist).
     private byte[] ReadDecmpfs(FileInfo info, long maxSize)
     {
-        byte[] xattr = FindAttribute(info.FileId, "com.apple.decmpfs");
         byte[] dataHead = info.DataFork.LogicalSize >= 16
             ? ReadExtents(ResolveExtents(info.DataFork, info.FileId, 0), 0, 16)
             : null;
@@ -246,41 +242,48 @@ public sealed class HfsPlusVolume : IDmgFileSystem
             ? ReadExtents(ResolveExtents(info.ResourceFork, info.FileId, 0xFF), 0, 16)
             : null;
 
-        uint type;
-        long size;
-        if (xattr != null && xattr.Length >= 16 && IsCmpf(xattr, 0))
-        {
-            type = UdifImage.LittleEndian32(xattr, 4);
-            size = (long)UdifImage.LittleEndian64(xattr, 8);
-        }
-        else if (dataHead != null && IsCmpf(dataHead, 0))
+        uint type = 0;
+        long size = -1;
+        byte[] headerSource = null;
+
+        if (dataHead != null && IsCmpf(dataHead, 0))
         {
             type = UdifImage.LittleEndian32(dataHead, 4);
             size = (long)UdifImage.LittleEndian64(dataHead, 8);
+            headerSource = dataHead;
         }
         else if (rsrcHead != null && IsCmpf(rsrcHead, 0))
         {
             type = UdifImage.LittleEndian32(rsrcHead, 4);
             size = (long)UdifImage.LittleEndian64(rsrcHead, 8);
+            headerSource = rsrcHead;
         }
         else
         {
-            return null;
+            byte[] xattr = FindAttribute(info.FileId, "com.apple.decmpfs");
+            if (xattr != null && xattr.Length >= 16 && IsCmpf(xattr, 0))
+            {
+                type = UdifImage.LittleEndian32(xattr, 4);
+                size = (long)UdifImage.LittleEndian64(xattr, 8);
+                headerSource = xattr;
+            }
         }
 
-        if (size <= 0 || size > maxSize)
+        if (headerSource == null || size <= 0 || size > maxSize)
             return null;
 
         var result = new byte[size];
 
+        // Type 1: raw data inline after the 16 byte cmpf header (in whatever held the header).
         if (type == 1)
         {
-            if (xattr == null || xattr.Length < 16 + size)
+            if (headerSource.Length < 16 + size)
                 return null;
-            Buffer.BlockCopy(xattr, 16, result, 0, (int)size);
+            Buffer.BlockCopy(headerSource, 16, result, 0, (int)size);
             return result;
         }
 
+        // Types 2 and 3 live in the resource fork.
         if (type == 2 || type == 3)
         {
             if (info.ResourceFork.LogicalSize <= 0 || info.ResourceFork.LogicalSize > 64L * 1024 * 1024)
@@ -296,7 +299,7 @@ public sealed class HfsPlusVolume : IDmgFileSystem
                 return result;
             }
 
-            // zlib: skip the two byte header, the adler32 trailer is not needed
+            // Type 3: zlib in resource fork. Skip the optional 2 byte zlib header.
             if (raw.Length - start >= 2 && raw[start] == 0x78)
                 start += 2;
             using var input = new MemoryStream(raw, start, raw.Length - start);
@@ -313,6 +316,7 @@ public sealed class HfsPlusVolume : IDmgFileSystem
             return total == result.Length ? result : null;
         }
 
+        // Type 4: LZVN in the data fork, after the 16 byte cmpf header.
         if (type == 4)
         {
             if (info.DataFork.LogicalSize <= 16 || info.DataFork.LogicalSize > 64L * 1024 * 1024)
@@ -331,7 +335,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         return b[o] == (byte)'c' && b[o + 1] == (byte)'m' && b[o + 2] == (byte)'p' && b[o + 3] == (byte)'f';
     }
 
-    // Looks up an inline/fork extended attribute in the attributes B-tree.
     private byte[] FindAttribute(uint fileId, string name)
     {
         if (_attributes == null || _attributes.NodeSize == 0)
@@ -341,7 +344,7 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         uint node = _attributes.RootNode;
         byte[] data = _attributes.ReadNode(node);
         int guard = 0;
-        while (data[8] == 0) // index node
+        while (data[8] == 0)
         {
             if (guard++ > 32)
                 return null;
@@ -385,14 +388,14 @@ public sealed class HfsPlusVolume : IDmgFileSystem
             if (size < 0 || size > 16 * 1024 * 1024)
                 return null;
 
-            if (recordType == 0x10) // inline
+            if (recordType == 0x10)
             {
                 var value = new byte[size];
                 Buffer.BlockCopy(data, record + 8, value, 0, size);
                 return value;
             }
 
-            if (recordType == 0x20) // fork
+            if (recordType == 0x20)
             {
                 ForkData fork = ForkData.Read(data, record + 8);
                 if (fork.LogicalSize < size)
@@ -476,7 +479,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         return list;
     }
 
-    // All extents of a fork: the eight in the volume header / catalog record plus the ones in the overflow file.
     private List<Extent> ResolveExtents(ForkData fork, uint fileId, byte forkType)
     {
         List<Extent> list = ResolveInline(fork);
@@ -513,7 +515,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         if (_extentsTree == null || _extentsTree.NodeSize == 0)
             return null;
 
-        // key: length(2) forkType(1) pad(1) fileId(4) startBlock(4); record: eight extents
         uint node = _extentsTree.RootNode;
         byte[] data = _extentsTree.ReadNode(node);
         int guard = 0;
@@ -585,7 +586,7 @@ public sealed class HfsPlusVolume : IDmgFileSystem
     private byte[] ReadExtents(List<Extent> extents, long offset, int count)
     {
         var result = new byte[count];
-        long position = 0; // start of the current extent within the fork
+        long position = 0;
         int done = 0;
         foreach (var extent in extents)
         {
@@ -625,7 +626,6 @@ public sealed class HfsPlusVolume : IDmgFileSystem
             if (extents.Count == 0)
                 return;
 
-            // header node: descriptor (14 bytes) followed by the header record
             byte[] header = volume.ReadExtents(extents, 0, 512);
             RootNode = UdifImage.BigEndian32(header, 16);
             NodeSize = (header[32] << 8) | header[33];
