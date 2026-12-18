@@ -1,4 +1,4 @@
-﻿// Copyright © 2017-2026 QL-Win Contributors
+// Copyright © 2017-2026 QL-Win Contributors
 //
 // This file is part of QuickLook program.
 //
@@ -18,23 +18,27 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 
 namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 
 /// <summary>
-/// Minimal read-only reader of an HFS+ / HFSX volume: it can list directories and read file contents. It is used
-/// when the DiscUtils based reader fails (for example because of its bzip2 decoder).
+/// Minimal read-only reader of an HFS+ / HFSX volume: it can list directories and read file contents,
+/// including files compressed with AppleFSCompression (decmpfs). It is used when the DiscUtils based
+/// reader fails (for example because of its bzip2 decoder or the missing native lzfse library).
 /// </summary>
 public sealed class HfsPlusVolume : IDmgFileSystem
 {
     private const uint RootFolderId = 2;
     private const uint RootParentId = 1;
+    private const uint AttributesFileId = 5;
 
     private readonly Stream _stream;
     private readonly int _blockSize;
     private readonly ForkData _extentsFork;
     private readonly BTree _catalog;
+    private readonly BTree _attributes;
     private BTree _extentsTree;
 
     private HfsPlusVolume(Stream stream, byte[] header)
@@ -46,10 +50,12 @@ public sealed class HfsPlusVolume : IDmgFileSystem
 
         _extentsFork = ForkData.Read(header, 192);
         ForkData catalogFork = ForkData.Read(header, 272);
+        ForkData attributesFork = ForkData.Read(header, 352);
 
         // The extents overflow file is needed to find all extents of the catalog file (if it is fragmented).
         _extentsTree = new BTree(this, ResolveInline(_extentsFork));
         _catalog = new BTree(this, ResolveExtents(catalogFork, 4, 0));
+        _attributes = new BTree(this, ResolveExtents(attributesFork, AttributesFileId, 0));
 
         try
         {
@@ -192,6 +198,7 @@ public sealed class HfsPlusVolume : IDmgFileSystem
                         Mode = mode,
                         Compressed = (ownerFlags & 0x20) != 0,
                         DataFork = ForkData.Read(data, record + 88),
+                        ResourceFork = ForkData.Read(data, record + 168),
                     };
                 }
 
@@ -210,8 +217,12 @@ public sealed class HfsPlusVolume : IDmgFileSystem
     public byte[] ReadFile(DmgFsEntry entry, long maxSize)
     {
         var info = entry.Tag as FileInfo;
-        if (info == null || info.Compressed)
+        if (info == null)
             return null;
+
+        // Files of hdiutil-created HFS+ images are usually compressed with decmpfs.
+        if (info.Compressed)
+            return ReadDecmpfs(info, maxSize);
 
         long size = info.DataFork.LogicalSize;
         if (size < 0 || size > maxSize)
@@ -223,12 +234,205 @@ public sealed class HfsPlusVolume : IDmgFileSystem
         return ReadExtents(extents, 0, (int)size);
     }
 
+    // Reads a file compressed with AppleFSCompression: the decmpfs header names the compression type
+    // (1 = inline in the xattr, 2 = plain resource fork, 3 = zlib in the resource fork, 4 = LZVN in the data fork).
+    private byte[] ReadDecmpfs(FileInfo info, long maxSize)
+    {
+        byte[] xattr = FindAttribute(info.FileId, "com.apple.decmpfs");
+        byte[] dataHead = info.DataFork.LogicalSize >= 16
+            ? ReadExtents(ResolveExtents(info.DataFork, info.FileId, 0), 0, 16)
+            : null;
+        byte[] rsrcHead = info.ResourceFork.LogicalSize >= 16
+            ? ReadExtents(ResolveExtents(info.ResourceFork, info.FileId, 0xFF), 0, 16)
+            : null;
+
+        uint type;
+        long size;
+        if (xattr != null && xattr.Length >= 16 && IsCmpf(xattr, 0))
+        {
+            type = UdifImage.LittleEndian32(xattr, 4);
+            size = (long)UdifImage.LittleEndian64(xattr, 8);
+        }
+        else if (dataHead != null && IsCmpf(dataHead, 0))
+        {
+            type = UdifImage.LittleEndian32(dataHead, 4);
+            size = (long)UdifImage.LittleEndian64(dataHead, 8);
+        }
+        else if (rsrcHead != null && IsCmpf(rsrcHead, 0))
+        {
+            type = UdifImage.LittleEndian32(rsrcHead, 4);
+            size = (long)UdifImage.LittleEndian64(rsrcHead, 8);
+        }
+        else
+        {
+            return null;
+        }
+
+        if (size <= 0 || size > maxSize)
+            return null;
+
+        var result = new byte[size];
+
+        if (type == 1)
+        {
+            if (xattr == null || xattr.Length < 16 + size)
+                return null;
+            Buffer.BlockCopy(xattr, 16, result, 0, (int)size);
+            return result;
+        }
+
+        if (type == 2 || type == 3)
+        {
+            if (info.ResourceFork.LogicalSize <= 0 || info.ResourceFork.LogicalSize > 64L * 1024 * 1024)
+                return null;
+            byte[] raw = ReadExtents(ResolveExtents(info.ResourceFork, info.FileId, 0xFF), 0, (int)info.ResourceFork.LogicalSize);
+            int start = raw.Length >= 16 && IsCmpf(raw, 0) ? 16 : 0;
+
+            if (type == 2)
+            {
+                if (raw.Length - start < size)
+                    return null;
+                Buffer.BlockCopy(raw, start, result, 0, (int)size);
+                return result;
+            }
+
+            // zlib: skip the two byte header, the adler32 trailer is not needed
+            if (raw.Length - start >= 2 && raw[start] == 0x78)
+                start += 2;
+            using var input = new MemoryStream(raw, start, raw.Length - start);
+            using var inflate = new DeflateStream(input, CompressionMode.Decompress);
+            int total = 0;
+            while (total < result.Length)
+            {
+                int n = inflate.Read(result, total, result.Length - total);
+                if (n <= 0)
+                    break;
+                total += n;
+            }
+
+            return total == result.Length ? result : null;
+        }
+
+        if (type == 4)
+        {
+            if (info.DataFork.LogicalSize <= 16 || info.DataFork.LogicalSize > 64L * 1024 * 1024)
+                return null;
+            byte[] raw = ReadExtents(ResolveExtents(info.DataFork, info.FileId, 0), 0, (int)info.DataFork.LogicalSize);
+            int start = IsCmpf(raw, 0) ? 16 : 0;
+            int n = LzvnDecoder.Decode(raw, start, raw.Length - start, result, 0, result.Length);
+            return n == result.Length ? result : null;
+        }
+
+        return null;
+    }
+
+    private static bool IsCmpf(byte[] b, int o)
+    {
+        return b[o] == (byte)'c' && b[o + 1] == (byte)'m' && b[o + 2] == (byte)'p' && b[o + 3] == (byte)'f';
+    }
+
+    // Looks up an inline/fork extended attribute in the attributes B-tree.
+    private byte[] FindAttribute(uint fileId, string name)
+    {
+        if (_attributes == null || _attributes.NodeSize == 0)
+            return null;
+
+        byte[] nameBytes = Encoding.BigEndianUnicode.GetBytes(name);
+        uint node = _attributes.RootNode;
+        byte[] data = _attributes.ReadNode(node);
+        int guard = 0;
+        while (data[8] == 0) // index node
+        {
+            if (guard++ > 32)
+                return null;
+
+            int records = (data[10] << 8) | data[11];
+            uint child = 0;
+            bool found = false;
+            for (int i = 0; i < records; i++)
+            {
+                int offset = _attributes.RecordOffset(data, i);
+                if (CompareAttrKey(data, offset, fileId, nameBytes) > 0)
+                    break;
+                int keyLength = (data[offset] << 8) | data[offset + 1];
+                int pointer = offset + 2 + keyLength;
+                if ((pointer & 1) != 0)
+                    pointer++;
+                child = UdifImage.BigEndian32(data, pointer);
+                found = true;
+            }
+
+            if (!found)
+                return null;
+            node = child;
+            data = _attributes.ReadNode(node);
+        }
+
+        int leafRecords = (data[10] << 8) | data[11];
+        for (int i = 0; i < leafRecords; i++)
+        {
+            int offset = _attributes.RecordOffset(data, i);
+            if (CompareAttrKey(data, offset, fileId, nameBytes) != 0)
+                continue;
+
+            int keyLength = (data[offset] << 8) | data[offset + 1];
+            int record = offset + 2 + keyLength;
+            if ((record & 1) != 0)
+                record++;
+
+            int recordType = (data[record] << 8) | data[record + 1];
+            int size = (int)UdifImage.BigEndian32(data, record + 4);
+            if (size < 0 || size > 16 * 1024 * 1024)
+                return null;
+
+            if (recordType == 0x10) // inline
+            {
+                var value = new byte[size];
+                Buffer.BlockCopy(data, record + 8, value, 0, size);
+                return value;
+            }
+
+            if (recordType == 0x20) // fork
+            {
+                ForkData fork = ForkData.Read(data, record + 8);
+                if (fork.LogicalSize < size)
+                    return null;
+                return ReadExtents(ResolveExtents(fork, fileId, 0), 0, size);
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    // key: length(2) reserved(2) fileId(4) startBlock(4) nameLength(2) name(UTF16BE)
+    private static int CompareAttrKey(byte[] data, int offset, uint fileId, byte[] name)
+    {
+        uint keyFileId = UdifImage.BigEndian32(data, offset + 4);
+        if (keyFileId != fileId)
+            return keyFileId < fileId ? -1 : 1;
+        uint keyStart = UdifImage.BigEndian32(data, offset + 8);
+        if (keyStart != 0)
+            return 1;
+        int keyNameLength = ((data[offset + 12] << 8) | data[offset + 13]) * 2;
+        int n = Math.Min(keyNameLength, name.Length);
+        for (int i = 0; i < n; i++)
+        {
+            if (data[offset + 14 + i] != name[i])
+                return data[offset + 14 + i] < name[i] ? -1 : 1;
+        }
+
+        return keyNameLength.CompareTo(name.Length);
+    }
+
     private sealed class FileInfo
     {
         public uint FileId;
         public int Mode;
         public bool Compressed;
         public ForkData DataFork;
+        public ForkData ResourceFork;
     }
 
     private struct Extent
