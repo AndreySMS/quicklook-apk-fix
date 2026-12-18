@@ -31,19 +31,33 @@ namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 public class DmgReader : IDisposable
 {
     public string VolumeLabel { get; set; }
+
     public string ContentsEntry { get; set; }
+
     public Dictionary<string, DmgArchive> Archives { get; } = [];
+
     public Dictionary<string, object> InfoPlistDict { get; set; } = [];
+
     public string DisplayName { get; set; }
+
     public string ShortVersionString { get; set; }
+
     public string Version { get; set; }
+
     public string Identifier { get; set; }
+
     public byte[] Icon { get; set; }
+
     public string IconName { get; set; }
+
     public string IconEntry { get; set; }
+
     public Bitmap Logo { get; set; }
+
     public string MinimumOSVersion { get; set; }
+
     public string PlatformVersion { get; set; }
+
     public string SupportedPlatforms { get; set; }
 
     static DmgReader()
@@ -71,7 +85,7 @@ public class DmgReader : IDisposable
     private void Open(string path)
     {
         ProcessHelper.WriteLog($"[dmg] Open: {path}");
-        
+
         if (TryOpenManaged(path, apfsOnly: true))
         {
             ProcessHelper.WriteLog("[dmg] Managed reader succeeded (apfsOnly=true)");
@@ -143,55 +157,76 @@ public class DmgReader : IDisposable
 
     private void ExtractProperties()
     {
-        if (InfoPlistDict.TryGetValue("CFBundleDisplayName", out object value) && value is string stringValue)
         {
-            DisplayName = stringValue;
-        }
-        if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out value) && value is string stringValue)
-        {
-            DisplayName = stringValue;
-        }
-        if (InfoPlistDict.TryGetValue("CFBundleShortVersionString", out value) && value is string stringValue)
-        {
-            ShortVersionString = stringValue;
-        }
-        if (InfoPlistDict.TryGetValue("CFBundleVersion", out value) && value is string stringValue)
-        {
-            Version = stringValue;
-        }
-        if (InfoPlistDict.TryGetValue("CFBundleIdentifier", out value) && value is string stringValue)
-        {
-            Identifier = stringValue;
-        }
-        if (InfoPlistDict.TryGetValue("LSMinimumSystemVersion", out value) && value is string stringValue)
-        {
-            MinimumOSVersion = $"macOS {stringValue}";
-        }
-        if (InfoPlistDict.TryGetValue("DTPlatformVersion", out value) && value is string stringValue)
-        {
-            PlatformVersion = $"macOS {stringValue}";
-        }
-        if (InfoPlistDict.TryGetValue("CFBundleSupportedPlatforms", out object familyNode) && familyNode is IEnumerable<object> list)
-        {
-            SupportedPlatforms = string.Join(", ", list);
-        }
-        if (InfoPlistDict.TryGetValue("CFBundleIconFile", out object iconFilesNode) && iconFilesNode is object iconFile)
-        {
-            IconName = iconFile as string;
-        }
-        if (!string.IsNullOrWhiteSpace(IconName))
-        {
-            foreach (var archive in Archives.Values)
+            if (InfoPlistDict.TryGetValue("CFBundleDisplayName", out object value) && value is string stringValue)
             {
-                if (archive.Entry.StartsWith($@"{ContentsEntry}\Resources\{IconName}."))
+                DisplayName = stringValue;
+            }
+        }
+        {
+            if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out object value) && value is string stringValue)
+            {
+                DisplayName = stringValue;
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("CFBundleShortVersionString", out object value) && value is string stringValue)
+            {
+                ShortVersionString = stringValue;
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("CFBundleVersion", out object value) && value is string stringValue)
+            {
+                Version = stringValue;
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("CFBundleIdentifier", out object value) && value is string stringValue)
+            {
+                Identifier = stringValue;
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("LSMinimumSystemVersion", out object value) && value is string stringValue)
+            {
+                MinimumOSVersion = $"macOS {stringValue}";
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("DTPlatformVersion", out object value) && value is string stringValue)
+            {
+                PlatformVersion = $"macOS {stringValue}";
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("CFBundleSupportedPlatforms", out object familyNode) && familyNode is IEnumerable<object> list)
+            {
+                SupportedPlatforms = string.Join(", ", list);
+            }
+        }
+        {
+            if (InfoPlistDict.TryGetValue("CFBundleIconFile", out object iconFilesNode) && iconFilesNode is object iconFile)
+            {
+                IconName = iconFile as string;
+            }
+        }
+        {
+            if (!string.IsNullOrWhiteSpace(IconName))
+            {
+                foreach (var archive in Archives.Values)
                 {
-                    IconEntry = archive.Entry;
-                    Icon = archive.GetBytes();
-                    if (Path.GetExtension(IconEntry).ToLower() == ".icns")
+                    if (archive.Entry.StartsWith($@"{ContentsEntry}\Resources\{IconName}."))
                     {
-                        Logo = IcnsParser.Parse(Icon);
+                        IconEntry = archive.Entry;
+                        Icon = archive.GetBytes();
+
+                        if (Path.GetExtension(IconEntry).ToLower() == ".icns")
+                        {
+                            Logo = IcnsParser.Parse(Icon);
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -247,7 +282,7 @@ public class DmgReader : IDisposable
                     }
                 }
             }
-            
+
             ProcessHelper.WriteLog($"[managed-dmg] No app found, volumeFound={volumeFound}");
         }
         catch (Exception e)
@@ -323,7 +358,7 @@ public class DmgReader : IDisposable
             ProcessHelper.WriteLog($"[managed-dmg] ReadFile returned null for Info.plist");
             return false;
         }
-        
+
         if (Plist.ReadPlist(data) is not Dictionary<string, object> dict)
         {
             ProcessHelper.WriteLog($"[managed-dmg] Plist.ReadPlist failed");
@@ -373,6 +408,7 @@ public class DmgReader : IDisposable
         foreach (var entry in fs.GetFileSystemEntries(path))
         {
             Debug.WriteLine(entry);
+
             if (fs.DirectoryExists(entry))
             {
                 ListFiles(fs, entry);
