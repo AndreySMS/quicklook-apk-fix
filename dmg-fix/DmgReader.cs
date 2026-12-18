@@ -84,10 +84,10 @@ public class DmgReader : IDisposable
 
     private void Open(string path)
     {
-        // DiscUtils cannot read APFS (nor LZFSE compressed images without the native lzfse.dll),
-        // so images with an APFS volume are read by the managed readers first.
+        Debug.WriteLine($"[dmg] Trying managed reader (apfsOnly=true) for '{path}'");
         if (TryOpenManaged(path, apfsOnly: true))
         {
+            Debug.WriteLine("[dmg] Managed reader succeeded (apfsOnly=true)");
             ExtractProperties();
             return;
         }
@@ -96,25 +96,21 @@ public class DmgReader : IDisposable
 
         try
         {
-            // OpenDisk itself may throw (e.g. DllNotFoundException for the native lzfse library),
-            // so it is inside the try as well: the managed readers below must still get their chance.
+            Debug.WriteLine("[dmg] Trying DiscUtils");
             using var disk = VirtualDisk.OpenDisk(path, FileAccess.Read, useAsync: false);
             if (disk is null)
             {
-                Debug.WriteLine($"Failed to open '{path}' as virtual disk.");
+                Debug.WriteLine($"[dmg] DiscUtils returned null disk");
             }
             else
             {
-                // Find the first (and supposedly, only, HFS partition)
                 foreach (var volume in VolumeManager.GetPhysicalVolumes(disk))
                 {
                     foreach (var fileSystem in FileSystemManager.DetectFileSystems(volume))
                     {
-                        // Apple HFS+
                         if (fileSystem.Name == "HFS+")
                         {
                             using var hfs = (HfsPlusFileSystem)fileSystem.Open(volume);
-
                             VolumeLabel = hfs.VolumeLabel;
                             ListFiles(hfs, string.Empty);
                         }
@@ -124,7 +120,6 @@ public class DmgReader : IDisposable
                 foreach (var archive in Archives.Values)
                 {
                     Match m = Regex.Match(archive.Entry, @".*\.appContentsInfo\.plist$");
-
                     if (m.Success)
                     {
                         ContentsEntry = Path.GetDirectoryName(archive.Entry);
@@ -141,15 +136,21 @@ public class DmgReader : IDisposable
         catch (Exception e)
         {
             discUtilsError = e;
+            Debug.WriteLine($"[dmg] DiscUtils error: {e}");
         }
 
-        // If DiscUtils could not find the application, the managed HFS+/APFS readers are tried.
-        // The DiscUtils error is only logged if that does not help either.
+        Debug.WriteLine($"[dmg] Trying managed reader (apfsOnly=false), InfoPlistDict.Count={InfoPlistDict.Count}");
         if (InfoPlistDict.Count == 0 && TryOpenManaged(path, apfsOnly: false))
+        {
+            Debug.WriteLine("[dmg] Managed reader succeeded (apfsOnly=false)");
             discUtilsError = null;
+        }
 
         if (discUtilsError is not null)
+        {
+            Debug.WriteLine($"[dmg] Logging DiscUtils error: {discUtilsError}");
             ProcessHelper.WriteLog(discUtilsError.ToString());
+        }
 
         ExtractProperties();
     }
@@ -163,7 +164,6 @@ public class DmgReader : IDisposable
             }
         }
         {
-            // Many applications have only CFBundleName
             if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out object value) && value is string stringValue)
             {
                 DisplayName = stringValue;
@@ -220,7 +220,6 @@ public class DmgReader : IDisposable
                     {
                         IconEntry = archive.Entry;
                         Icon = archive.GetBytes();
-
                         if (Path.GetExtension(IconEntry).ToLower() == ".icns")
                         {
                             Logo = IcnsParser.Parse(Icon);
@@ -232,22 +231,25 @@ public class DmgReader : IDisposable
         }
     }
 
-    // Reads the image with the managed readers (APFS, and HFS+ unless apfsOnly is set).
     private bool TryOpenManaged(string path, bool apfsOnly)
     {
         bool volumeFound = false;
 
         try
         {
+            Debug.WriteLine($"[managed-dmg] Opening image: {path}");
             using var image = UdifImage.Open(path);
+            Debug.WriteLine($"[managed-dmg] Image opened, length={image.Length}");
             using var disk = image.OpenDisk();
 
             foreach (var partition in UdifImage.FindPartitions(disk))
             {
+                Debug.WriteLine($"[managed-dmg] Partition: offset={partition.Offset}, length={partition.Length}, name={partition.Name}");
                 using var stream = new PartialStream(disk, partition.Offset, partition.Length);
 
                 if (ApfsContainer.IsApfs(stream))
                 {
+                    Debug.WriteLine("[managed-dmg] APFS detected");
                     volumeFound = true;
                     var container = new ApfsContainer(stream);
                     foreach (var volume in container.Volumes)
@@ -258,10 +260,12 @@ public class DmgReader : IDisposable
                 }
                 else if (!apfsOnly)
                 {
+                    Debug.WriteLine("[managed-dmg] Trying HFS+");
                     var hfs = HfsPlusVolume.TryOpen(stream);
                     if (hfs is not null)
                     {
                         volumeFound = true;
+                        Debug.WriteLine($"[managed-dmg] HFS+ opened, name={hfs.Name}");
                         if (ReadApp(hfs))
                             return true;
                     }
@@ -270,13 +274,9 @@ public class DmgReader : IDisposable
         }
         catch (Exception e)
         {
-            // Genuinely unsupported images (e.g. ADC / LZMA-less chunks) stay silent: DiscUtils may handle them.
-            // Real bugs (decode errors, missing decoder, corrupt structures) are logged even before a volume
-            // is recognized, so the log shows the managed cause instead of only the DiscUtils fallback error.
-            if (volumeFound || !(e is NotSupportedException))
-                ProcessHelper.WriteLog("[managed-dmg] " + e);
-            else
-                Debug.WriteLine(e);
+            // TEMPORARY: log ALL exceptions to find where managed path fails
+            Debug.WriteLine($"[managed-dmg] EXCEPTION (volumeFound={volumeFound}): {e}");
+            ProcessHelper.WriteLog($"[managed-dmg] {e}");
         }
 
         return false;
@@ -285,14 +285,10 @@ public class DmgReader : IDisposable
     private sealed class DirectoryItem(ulong id, string path, int depth)
     {
         public ulong Id { get; } = id;
-
         public string Path { get; } = path;
-
         public int Depth { get; } = depth;
     }
 
-    // Finds the first application bundle (breadth first, so the shallowest one wins) and reads its Info.plist and icon.
-    // Everything is read here, because the image is closed when TryOpenManaged returns.
     private bool ReadApp(IDmgFileSystem fileSystem)
     {
         var queue = new Queue<DirectoryItem>();
@@ -343,7 +339,6 @@ public class DmgReader : IDisposable
         if (data is null || Plist.ReadPlist(data) is not Dictionary<string, object> dict)
             return false;
 
-        // Whatever a previous (failed) attempt may have left behind is replaced.
         foreach (var archive in Archives.Values)
             archive.Dispose();
         Archives.Clear();
@@ -368,7 +363,6 @@ public class DmgReader : IDisposable
                     if (!file.IsFile || !file.Name.StartsWith($"{iconFile}.", StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    // Named like in the Info.plist, which is what ExtractProperties looks for
                     string entry = $@"{ContentsEntry}\Resources\{iconFile}{file.Name.Substring(iconFile.Length)}";
                     Archives[entry] = new DmgArchive()
                     {
@@ -388,7 +382,6 @@ public class DmgReader : IDisposable
         foreach (var entry in fs.GetFileSystemEntries(path))
         {
             Debug.WriteLine(entry);
-
             if (fs.DirectoryExists(entry))
             {
                 ListFiles(fs, entry);
