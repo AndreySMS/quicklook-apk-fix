@@ -26,9 +26,9 @@ using System.Xml.Linq;
 namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 
 /// <summary>
-/// Minimal reader of Apple UDIF disk images (.dmg). It supports the zero-fill, raw, zlib, bzip2, LZFSE and LZMA
-/// chunk types, which covers the images created by hdiutil (UDRW, UDZO, UDBZ, ULFO, ULMO). Unsupported chunk
-/// types (ADC) are reported with a <see cref="NotSupportedException" />, so the caller can fall back to another reader.
+/// Minimal reader of Apple UDIF disk images (.dmg). Supports zero-fill, raw, zlib, bzip2, LZFSE and
+/// LZMA/XZ (ULMO) chunk types, covering hdiutil UDRW/UDZO/UDBZ/ULFO/ULMO. Unsupported types (ADC)
+/// raise <see cref="NotSupportedException"/> so the caller can fall back to another reader.
 /// </summary>
 public sealed class UdifImage : IDisposable
 {
@@ -248,8 +248,7 @@ public sealed class UdifImage : IDisposable
                     throw new NotSupportedException("Unsupported UDIF chunk type 0x" + type.ToString("x"));
 
                 // Zero-fill runs describe empty space and are never materialised into a buffer,
-                // so they may be arbitrarily large (hdiutil emits >100 MiB zero runs). Only runs that
-                // are actually decompressed into memory are limited.
+                // so they may be arbitrarily large. Only runs decompressed into memory are limited.
                 if (type != 0 && type != 2 && run.DiskLength > MaxRunLength)
                     throw new NotSupportedException("UDIF chunk is too large.");
 
@@ -365,7 +364,7 @@ public sealed class UdifImage : IDisposable
         {
             int n = UdifLzma.Decode(comp, 0, comp.Length, data, 0, data.Length);
             if (n != data.Length)
-                throw new InvalidDataException("LZMA chunk has an unexpected size.");
+                throw new InvalidDataException("LZMA/XZ chunk has an unexpected size.");
         }
 
         if (_cacheOrder.Count >= 6)
@@ -397,8 +396,7 @@ public sealed class UdifImage : IDisposable
                 continue;
             }
 
-            // Zero-fill runs are served without allocating a buffer for the whole run
-            // (a run can be hundreds of MiB of empty space).
+            // Zero-fill runs are served without allocating a buffer for the whole run.
             if (run.Type == 0 || run.Type == 2)
             {
                 int inRunZero = (int)(position - run.DiskOffset);
