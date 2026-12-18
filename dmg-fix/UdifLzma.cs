@@ -17,25 +17,63 @@
 
 using System;
 using System.IO;
-using PureSharpCompress.Compressors.Xz;
+using System.Linq;
+using System.Reflection;
 
 namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 
 /// <summary>
 /// Decodes a UDIF "LZMA" (ULMO, chunk type 0x80000008) run.
-/// In practice hdiutil stores a complete XZ container (LZMA2) per run: magic FD 37 7A 58 5A 00.
-/// That is decoded with the managed XZ reader that already ships with PureSharpCompress
-/// (the same one ArchiveViewer uses for .tar.xz), so no native library is required.
-/// Older/raw LZMA1 streams (5 byte properties header + leading 0x00 + range coder) fall back
-/// to the self-contained <see cref="LzmaRawDecoder"/>.
+/// hdiutil stores a complete XZ container (LZMA2) per run: magic FD 37 7A 58 5A 00.
+/// The XZ decoder is located by reflection inside PureSharpCompress (the same assembly ArchiveViewer
+/// uses for .tar.xz), so we do not depend on its exact compile-time name/visibility (avoids CS0246).
+/// Older raw LZMA1 streams fall back to the self-contained <see cref="LzmaRawDecoder"/>.
 /// </summary>
 internal static class UdifLzma
 {
+    private static ConstructorInfo _xzCtor;
+    private static bool _xzResolved;
+
     private static bool IsXz(byte[] b, int o, int count)
     {
         return count >= 6
             && b[o] == 0xFD && b[o + 1] == 0x37 && b[o + 2] == 0x7A
             && b[o + 3] == 0x58 && b[o + 4] == 0x5A && b[o + 5] == 0x00;
+    }
+
+    private static Stream OpenXz(Stream input)
+    {
+        if (!_xzResolved)
+        {
+            _xzResolved = true;
+            var asm = AppDomain.CurrentDomain.GetAssemblies()
+                .FirstOrDefault(a => a.GetName().Name == "PureSharpCompress");
+            if (asm == null)
+            {
+                try { asm = Assembly.Load("PureSharpCompress"); } catch { asm = null; }
+            }
+
+            if (asm != null)
+            {
+                Type t = null;
+                foreach (var cand in new[] { "XZStream", "XzStream" })
+                {
+                    t = asm.GetTypes().FirstOrDefault(x => x.Name == cand && typeof(Stream).IsAssignableFrom(x));
+                    if (t != null) break;
+                }
+                if (t != null)
+                {
+                    _xzCtor = t.GetConstructor(
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                        null, new[] { typeof(Stream) }, null);
+                }
+            }
+        }
+
+        if (_xzCtor == null)
+            throw new InvalidDataException("XZ decoder (XZStream) not found in PureSharpCompress.");
+
+        return (Stream)_xzCtor.Invoke(new object[] { input });
     }
 
     public static int Decode(byte[] src, int offset, int count, byte[] dst, int dstOffset, int dstCount)
@@ -46,7 +84,7 @@ internal static class UdifLzma
         if (IsXz(src, offset, count))
         {
             using var input = new MemoryStream(src, offset, count);
-            using var xz = new XZStream(input);
+            using var xz = OpenXz(input);
             int total = 0;
             while (total < dstCount)
             {
