@@ -17,13 +17,12 @@
 
 using System;
 using System.IO;
-using PureSharpCompress.Compressors.LZMA;
 
 namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 
 /// <summary>
-/// Decodes a UDIF LZMA (ULMO, chunk type 0x80000008) run using the managed LZMA decoder that ships
-/// with PureSharpCompress (already a dependency of AppViewer), so no native library is required.
+/// Decodes a UDIF LZMA (ULMO, chunk type 0x80000008) run with the self-contained managed decoder
+/// (<see cref="LzmaRawDecoder"/>), so no native library and no third-party API is required.
 /// A run is a 5 byte header (1 byte properties + 4 byte little endian dictionary size) followed by a
 /// raw LZMA1 stream; the uncompressed size is known from the block table.
 /// </summary>
@@ -34,15 +33,17 @@ internal static class UdifLzma
         if (count < 5)
             throw new InvalidDataException("LZMA chunk is too short.");
 
-        var properties = new byte[5];
-        Buffer.BlockCopy(src, offset, properties, 0, 5);
+        // properties byte = (pb * 5 + lp) * 9 + lc
+        int props = src[offset];
+        int lc = props % 9;
+        int rem = props / 9;
+        int lp = rem % 5;
+        int pb = rem / 5;
+        if (lc > 8 || lp > 4 || pb > 4)
+            throw new InvalidDataException("LZMA chunk has invalid properties.");
 
-        var decoder = new LzmaDecoder();
-        decoder.SetDecoderProperties(properties);
-
+        var decoder = new LzmaRawDecoder(lc, lp, pb);
         using var input = new MemoryStream(src, offset + 5, count - 5);
-        using var output = new MemoryStream(dst, dstOffset, dstCount, true);
-        decoder.Decode(input, output, dstCount);
-        return (int)output.Position;
+        return decoder.Decode(input, dst, dstOffset, dstCount);
     }
 }
