@@ -1,4 +1,4 @@
-﻿// Copyright © 2017-2026 QL-Win Contributors
+// Copyright © 2017-2026 QL-Win Contributors
 //
 // This file is part of QuickLook program.
 //
@@ -246,7 +246,11 @@ public sealed class UdifImage : IDisposable
                     continue;
                 if (type != 0 && type != 1 && type != 2 && type != 0x80000005 && type != 0x80000006 && type != 0x80000007)
                     throw new NotSupportedException("Unsupported UDIF chunk type 0x" + type.ToString("x"));
-                if (run.DiskLength > MaxRunLength)
+
+                // FIX: zero-fill runs describe empty space and are never materialised into a buffer,
+                // so they may be arbitrarily large (hdiutil emits >100 MiB zero runs). Only runs that
+                // are actually decompressed into memory are limited.
+                if (type != 0 && type != 2 && run.DiskLength > MaxRunLength)
                     throw new NotSupportedException("UDIF chunk is too large.");
 
                 _runs.Add(run);
@@ -318,6 +322,7 @@ public sealed class UdifImage : IDisposable
         return null;
     }
 
+    // Only called for runs that store data; zero-fill runs are handled directly in ReadDisk.
     private byte[] LoadRun(Run run)
     {
         byte[] data;
@@ -325,43 +330,36 @@ public sealed class UdifImage : IDisposable
             return data;
 
         data = new byte[run.DiskLength];
-        if (run.Type == 0 || run.Type == 2)
+        byte[] comp = ReadAt(_file, run.DataOffset, (int)run.DataLength);
+        if (run.Type == 1)
         {
-            // zero fill / not stored
+            Buffer.BlockCopy(comp, 0, data, 0, (int)Math.Min(comp.Length, data.Length));
         }
-        else
+        else if (run.Type == 0x80000005)
         {
-            byte[] comp = ReadAt(_file, run.DataOffset, (int)run.DataLength);
-            if (run.Type == 1)
+            // zlib: skip the two byte header, the adler32 trailer is not needed
+            using var input = new MemoryStream(comp, 2, comp.Length - 2);
+            using var inflate = new DeflateStream(input, CompressionMode.Decompress);
+            int total = 0;
+            while (total < data.Length)
             {
-                Buffer.BlockCopy(comp, 0, data, 0, (int)Math.Min(comp.Length, data.Length));
+                int n = inflate.Read(data, total, data.Length - total);
+                if (n <= 0)
+                    break;
+                total += n;
             }
-            else if (run.Type == 0x80000005)
-            {
-                // zlib: skip the two byte header, the adler32 trailer is not needed
-                using var input = new MemoryStream(comp, 2, comp.Length - 2);
-                using var inflate = new DeflateStream(input, CompressionMode.Decompress);
-                int total = 0;
-                while (total < data.Length)
-                {
-                    int n = inflate.Read(data, total, data.Length - total);
-                    if (n <= 0)
-                        break;
-                    total += n;
-                }
-            }
-            else if (run.Type == 0x80000006)
-            {
-                int n = Bzip2Decoder.Decode(comp, 0, comp.Length, data, 0, data.Length);
-                if (n != data.Length)
-                    throw new InvalidDataException("bzip2 chunk has an unexpected size.");
-            }
-            else if (run.Type == 0x80000007)
-            {
-                int n = LzfseDecoder.Decode(comp, 0, comp.Length, data, 0, data.Length);
-                if (n != data.Length)
-                    throw new InvalidDataException("LZFSE chunk has an unexpected size.");
-            }
+        }
+        else if (run.Type == 0x80000006)
+        {
+            int n = Bzip2Decoder.Decode(comp, 0, comp.Length, data, 0, data.Length);
+            if (n != data.Length)
+                throw new InvalidDataException("bzip2 chunk has an unexpected size.");
+        }
+        else if (run.Type == 0x80000007)
+        {
+            int n = LzfseDecoder.Decode(comp, 0, comp.Length, data, 0, data.Length);
+            if (n != data.Length)
+                throw new InvalidDataException("LZFSE chunk has an unexpected size.");
         }
 
         if (_cacheOrder.Count >= 6)
@@ -390,6 +388,20 @@ public sealed class UdifImage : IDisposable
                 offset += zeros;
                 count -= zeros;
                 total += zeros;
+                continue;
+            }
+
+            // FIX: zero-fill runs are served without allocating a buffer for the whole run
+            // (a run can be hundreds of MiB of empty space).
+            if (run.Type == 0 || run.Type == 2)
+            {
+                int inRunZero = (int)(position - run.DiskOffset);
+                int nZero = (int)Math.Min(count, run.DiskLength - inRunZero);
+                Array.Clear(buffer, offset, nZero);
+                position += nZero;
+                offset += nZero;
+                count -= nZero;
+                total += nZero;
                 continue;
             }
 
