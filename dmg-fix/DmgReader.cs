@@ -143,8 +143,7 @@ public class DmgReader : IDisposable
             discUtilsError = e;
         }
 
-        // If DiscUtils could not find the application (for example because its bzip2 decoder failed on a valid image,
-        // or the native lzfse library is missing), the managed HFS+/APFS readers are tried.
+        // If DiscUtils could not find the application, the managed HFS+/APFS readers are tried.
         // The DiscUtils error is only logged if that does not help either.
         if (InfoPlistDict.Count == 0 && TryOpenManaged(path, apfsOnly: false))
             discUtilsError = null;
@@ -271,10 +270,11 @@ public class DmgReader : IDisposable
         }
         catch (Exception e)
         {
-            // Images that this reader does not understand (e.g. LZMA compressed chunks) are not an error: the DiscUtils
-            // based reader is used for them. Failures on a volume that was recognized are logged.
-            if (volumeFound)
-                ProcessHelper.WriteLog(e.ToString());
+            // Genuinely unsupported images (e.g. ADC / LZMA-less chunks) stay silent: DiscUtils may handle them.
+            // Real bugs (decode errors, missing decoder, corrupt structures) are logged even before a volume
+            // is recognized, so the log shows the managed cause instead of only the DiscUtils fallback error.
+            if (volumeFound || !(e is NotSupportedException))
+                ProcessHelper.WriteLog("[managed-dmg] " + e);
             else
                 Debug.WriteLine(e);
         }
