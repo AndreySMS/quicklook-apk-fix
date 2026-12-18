@@ -31,33 +31,19 @@ namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 public class DmgReader : IDisposable
 {
     public string VolumeLabel { get; set; }
-
     public string ContentsEntry { get; set; }
-
     public Dictionary<string, DmgArchive> Archives { get; } = [];
-
     public Dictionary<string, object> InfoPlistDict { get; set; } = [];
-
     public string DisplayName { get; set; }
-
     public string ShortVersionString { get; set; }
-
     public string Version { get; set; }
-
     public string Identifier { get; set; }
-
     public byte[] Icon { get; set; }
-
     public string IconName { get; set; }
-
     public string IconEntry { get; set; }
-
     public Bitmap Logo { get; set; }
-
     public string MinimumOSVersion { get; set; }
-
     public string PlatformVersion { get; set; }
-
     public string SupportedPlatforms { get; set; }
 
     static DmgReader()
@@ -84,10 +70,11 @@ public class DmgReader : IDisposable
 
     private void Open(string path)
     {
-        Debug.WriteLine($"[dmg] Trying managed reader (apfsOnly=true) for '{path}'");
+        ProcessHelper.WriteLog($"[dmg] Open: {path}");
+        
         if (TryOpenManaged(path, apfsOnly: true))
         {
-            Debug.WriteLine("[dmg] Managed reader succeeded (apfsOnly=true)");
+            ProcessHelper.WriteLog("[dmg] Managed reader succeeded (apfsOnly=true)");
             ExtractProperties();
             return;
         }
@@ -96,11 +83,11 @@ public class DmgReader : IDisposable
 
         try
         {
-            Debug.WriteLine("[dmg] Trying DiscUtils");
+            ProcessHelper.WriteLog("[dmg] Trying DiscUtils");
             using var disk = VirtualDisk.OpenDisk(path, FileAccess.Read, useAsync: false);
             if (disk is null)
             {
-                Debug.WriteLine($"[dmg] DiscUtils returned null disk");
+                ProcessHelper.WriteLog("[dmg] DiscUtils returned null");
             }
             else
             {
@@ -136,20 +123,19 @@ public class DmgReader : IDisposable
         catch (Exception e)
         {
             discUtilsError = e;
-            Debug.WriteLine($"[dmg] DiscUtils error: {e}");
+            ProcessHelper.WriteLog($"[dmg] DiscUtils error: {e}");
         }
 
-        Debug.WriteLine($"[dmg] Trying managed reader (apfsOnly=false), InfoPlistDict.Count={InfoPlistDict.Count}");
+        ProcessHelper.WriteLog($"[dmg] Trying managed reader (apfsOnly=false), InfoPlistDict.Count={InfoPlistDict.Count}");
         if (InfoPlistDict.Count == 0 && TryOpenManaged(path, apfsOnly: false))
         {
-            Debug.WriteLine("[dmg] Managed reader succeeded (apfsOnly=false)");
+            ProcessHelper.WriteLog("[dmg] Managed reader succeeded (apfsOnly=false)");
             discUtilsError = null;
         }
 
         if (discUtilsError is not null)
         {
-            Debug.WriteLine($"[dmg] Logging DiscUtils error: {discUtilsError}");
-            ProcessHelper.WriteLog(discUtilsError.ToString());
+            ProcessHelper.WriteLog($"[dmg] Logging DiscUtils error: {discUtilsError}");
         }
 
         ExtractProperties();
@@ -157,75 +143,55 @@ public class DmgReader : IDisposable
 
     private void ExtractProperties()
     {
+        if (InfoPlistDict.TryGetValue("CFBundleDisplayName", out object value) && value is string stringValue)
         {
-            if (InfoPlistDict.TryGetValue("CFBundleDisplayName", out object value) && value is string stringValue)
-            {
-                DisplayName = stringValue;
-            }
+            DisplayName = stringValue;
         }
+        if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out value) && value is string stringValue)
         {
-            if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out object value) && value is string stringValue)
-            {
-                DisplayName = stringValue;
-            }
+            DisplayName = stringValue;
         }
+        if (InfoPlistDict.TryGetValue("CFBundleShortVersionString", out value) && value is string stringValue)
         {
-            if (InfoPlistDict.TryGetValue("CFBundleShortVersionString", out object value) && value is string stringValue)
-            {
-                ShortVersionString = stringValue;
-            }
+            ShortVersionString = stringValue;
         }
+        if (InfoPlistDict.TryGetValue("CFBundleVersion", out value) && value is string stringValue)
         {
-            if (InfoPlistDict.TryGetValue("CFBundleVersion", out object value) && value is string stringValue)
-            {
-                Version = stringValue;
-            }
+            Version = stringValue;
         }
+        if (InfoPlistDict.TryGetValue("CFBundleIdentifier", out value) && value is string stringValue)
         {
-            if (InfoPlistDict.TryGetValue("CFBundleIdentifier", out object value) && value is string stringValue)
-            {
-                Identifier = stringValue;
-            }
+            Identifier = stringValue;
         }
+        if (InfoPlistDict.TryGetValue("LSMinimumSystemVersion", out value) && value is string stringValue)
         {
-            if (InfoPlistDict.TryGetValue("LSMinimumSystemVersion", out object value) && value is string stringValue)
-            {
-                MinimumOSVersion = $"macOS {stringValue}";
-            }
+            MinimumOSVersion = $"macOS {stringValue}";
         }
+        if (InfoPlistDict.TryGetValue("DTPlatformVersion", out value) && value is string stringValue)
         {
-            if (InfoPlistDict.TryGetValue("DTPlatformVersion", out object value) && value is string stringValue)
-            {
-                PlatformVersion = $"macOS {stringValue}";
-            }
+            PlatformVersion = $"macOS {stringValue}";
         }
+        if (InfoPlistDict.TryGetValue("CFBundleSupportedPlatforms", out object familyNode) && familyNode is IEnumerable<object> list)
         {
-            if (InfoPlistDict.TryGetValue("CFBundleSupportedPlatforms", out object familyNode) && familyNode is IEnumerable<object> list)
-            {
-                SupportedPlatforms = string.Join(", ", list);
-            }
+            SupportedPlatforms = string.Join(", ", list);
         }
+        if (InfoPlistDict.TryGetValue("CFBundleIconFile", out object iconFilesNode) && iconFilesNode is object iconFile)
         {
-            if (InfoPlistDict.TryGetValue("CFBundleIconFile", out object iconFilesNode) && iconFilesNode is object iconFile)
-            {
-                IconName = iconFile as string;
-            }
+            IconName = iconFile as string;
         }
+        if (!string.IsNullOrWhiteSpace(IconName))
         {
-            if (!string.IsNullOrWhiteSpace(IconName))
+            foreach (var archive in Archives.Values)
             {
-                foreach (var archive in Archives.Values)
+                if (archive.Entry.StartsWith($@"{ContentsEntry}\Resources\{IconName}."))
                 {
-                    if (archive.Entry.StartsWith($@"{ContentsEntry}\Resources\{IconName}."))
+                    IconEntry = archive.Entry;
+                    Icon = archive.GetBytes();
+                    if (Path.GetExtension(IconEntry).ToLower() == ".icns")
                     {
-                        IconEntry = archive.Entry;
-                        Icon = archive.GetBytes();
-                        if (Path.GetExtension(IconEntry).ToLower() == ".icns")
-                        {
-                            Logo = IcnsParser.Parse(Icon);
-                        }
-                        break;
+                        Logo = IcnsParser.Parse(Icon);
                     }
+                    break;
                 }
             }
         }
@@ -237,46 +203,56 @@ public class DmgReader : IDisposable
 
         try
         {
-            Debug.WriteLine($"[managed-dmg] Opening image: {path}");
+            ProcessHelper.WriteLog($"[managed-dmg] Opening image: {path}");
             using var image = UdifImage.Open(path);
-            Debug.WriteLine($"[managed-dmg] Image opened, length={image.Length}");
+            ProcessHelper.WriteLog($"[managed-dmg] Image opened, length={image.Length}");
             using var disk = image.OpenDisk();
 
             foreach (var partition in UdifImage.FindPartitions(disk))
             {
-                Debug.WriteLine($"[managed-dmg] Partition: offset={partition.Offset}, length={partition.Length}, name={partition.Name}");
+                ProcessHelper.WriteLog($"[managed-dmg] Partition: offset={partition.Offset}, length={partition.Length}, name={partition.Name}");
                 using var stream = new PartialStream(disk, partition.Offset, partition.Length);
 
                 if (ApfsContainer.IsApfs(stream))
                 {
-                    Debug.WriteLine("[managed-dmg] APFS detected");
+                    ProcessHelper.WriteLog("[managed-dmg] APFS detected");
                     volumeFound = true;
                     var container = new ApfsContainer(stream);
                     foreach (var volume in container.Volumes)
                     {
                         if (!volume.IsEncrypted && ReadApp(volume))
+                        {
+                            ProcessHelper.WriteLog("[managed-dmg] APFS app found");
                             return true;
+                        }
                     }
                 }
                 else if (!apfsOnly)
                 {
-                    Debug.WriteLine("[managed-dmg] Trying HFS+");
+                    ProcessHelper.WriteLog("[managed-dmg] Trying HFS+");
                     var hfs = HfsPlusVolume.TryOpen(stream);
                     if (hfs is not null)
                     {
                         volumeFound = true;
-                        Debug.WriteLine($"[managed-dmg] HFS+ opened, name={hfs.Name}");
+                        ProcessHelper.WriteLog($"[managed-dmg] HFS+ opened, name={hfs.Name}");
                         if (ReadApp(hfs))
+                        {
+                            ProcessHelper.WriteLog("[managed-dmg] HFS+ app found");
                             return true;
+                        }
+                    }
+                    else
+                    {
+                        ProcessHelper.WriteLog("[managed-dmg] HFS+ TryOpen returned null");
                     }
                 }
             }
+            
+            ProcessHelper.WriteLog($"[managed-dmg] No app found, volumeFound={volumeFound}");
         }
         catch (Exception e)
         {
-            // TEMPORARY: log ALL exceptions to find where managed path fails
-            Debug.WriteLine($"[managed-dmg] EXCEPTION (volumeFound={volumeFound}): {e}");
-            ProcessHelper.WriteLog($"[managed-dmg] {e}");
+            ProcessHelper.WriteLog($"[managed-dmg] EXCEPTION (volumeFound={volumeFound}): {e}");
         }
 
         return false;
@@ -329,15 +305,30 @@ public class DmgReader : IDisposable
     {
         var contents = fileSystem.FindChild(app.Id, "Contents");
         if (contents is null || !contents.IsDirectory)
+        {
+            ProcessHelper.WriteLog($"[managed-dmg] No Contents folder in {app.Name}");
             return false;
+        }
 
         var plist = fileSystem.FindChild(contents.Id, "Info.plist");
         if (plist is null || !plist.IsFile)
+        {
+            ProcessHelper.WriteLog($"[managed-dmg] No Info.plist in {app.Name}/Contents");
             return false;
+        }
 
         byte[] data = fileSystem.ReadFile(plist, 16 * 1024 * 1024);
-        if (data is null || Plist.ReadPlist(data) is not Dictionary<string, object> dict)
+        if (data is null)
+        {
+            ProcessHelper.WriteLog($"[managed-dmg] ReadFile returned null for Info.plist");
             return false;
+        }
+        
+        if (Plist.ReadPlist(data) is not Dictionary<string, object> dict)
+        {
+            ProcessHelper.WriteLog($"[managed-dmg] Plist.ReadPlist failed");
+            return false;
+        }
 
         foreach (var archive in Archives.Values)
             archive.Dispose();
