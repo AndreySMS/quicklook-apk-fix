@@ -24,6 +24,7 @@ namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 /// Self-contained managed decoder of a raw LZMA1 stream (the compression used by UDIF ULMO chunks).
 /// Port of the LZMA SDK range-coder / LZMA algorithm; no native library and no third-party API needed.
 /// The caller supplies lc/lp/pb (from the 1 byte properties) and the exact uncompressed size.
+/// The raw stream starts with a leading 0x00 byte followed by the 4 byte range-coder code.
 /// </summary>
 internal sealed class LzmaRawDecoder
 {
@@ -155,7 +156,7 @@ internal sealed class LzmaRawDecoder
         return 16 + BitTreeDecode(high, 0, 8);
     }
 
-    /// <summary>Decodes exactly dstCount bytes from the raw stream (which starts at the range-coder code bytes).</summary>
+    /// <summary>Decodes exactly dstCount bytes from the raw stream (leading 0x00 + 4 code bytes + payload).</summary>
     public int Decode(Stream input, byte[] dst, int dstOffset, int dstCount)
     {
         _in = input;
@@ -163,6 +164,9 @@ internal sealed class LzmaRawDecoder
         _outPos = dstOffset;
         _outSize = dstOffset + dstCount;
 
+        // FIX: the raw LZMA1 stream begins with a leading zero byte, then the 4 byte range-coder code.
+        // Skipping only the 5 byte properties header (as before) mis-read the code and produced garbage.
+        ReadByte(); // leading 0x00
         _range = 0xFFFFFFFF;
         _code = ((uint)ReadByte() << 24) | ((uint)ReadByte() << 16) | ((uint)ReadByte() << 8) | ReadByte();
 
