@@ -60,6 +60,11 @@ public class DmgReader : IDisposable
 
     public string SupportedPlatforms { get; set; }
 
+    // True once the managed readers recognized a volume (APFS or HFS+), even if no .app bundle was found.
+    // Such an image is a valid installer (the app lives inside a .pkg or a nested .dmg), not an error, so
+    // DiscUtils must not be run on it (it cannot read XZ/ULMO chunks and would log a false failure).
+    public bool VolumeOpened { get; private set; }
+
     static DmgReader()
     {
         DiscUtils.Complete.SetupHelper.SetupComplete();
@@ -84,11 +89,18 @@ public class DmgReader : IDisposable
 
     private void Open(string path)
     {
-        ProcessHelper.WriteLog($"[dmg] Open: {path}");
-
+        // DiscUtils cannot read APFS (nor LZFSE/XZ compressed images without native libraries),
+        // so images with an APFS volume are read by the managed readers first.
         if (TryOpenManaged(path, apfsOnly: true))
         {
-            ProcessHelper.WriteLog("[dmg] Managed reader succeeded (apfsOnly=true)");
+            ExtractProperties();
+            return;
+        }
+
+        // The managed reader recognized an APFS volume but found no .app bundle: a valid installer image.
+        // Show the generic card (file name, size, date, volume label) and do not fall back to DiscUtils.
+        if (VolumeOpened)
+        {
             ExtractProperties();
             return;
         }
@@ -97,21 +109,25 @@ public class DmgReader : IDisposable
 
         try
         {
-            ProcessHelper.WriteLog("[dmg] Trying DiscUtils");
+            // OpenDisk itself may throw (e.g. DllNotFoundException for the native lzfse library),
+            // so it is inside the try as well: the managed readers below must still get their chance.
             using var disk = VirtualDisk.OpenDisk(path, FileAccess.Read, useAsync: false);
             if (disk is null)
             {
-                ProcessHelper.WriteLog("[dmg] DiscUtils returned null");
+                Debug.WriteLine($"Failed to open '{path}' as virtual disk.");
             }
             else
             {
+                // Find the first (and supposedly, only, HFS partition)
                 foreach (var volume in VolumeManager.GetPhysicalVolumes(disk))
                 {
                     foreach (var fileSystem in FileSystemManager.DetectFileSystems(volume))
                     {
+                        // Apple HFS+
                         if (fileSystem.Name == "HFS+")
                         {
                             using var hfs = (HfsPlusFileSystem)fileSystem.Open(volume);
+
                             VolumeLabel = hfs.VolumeLabel;
                             ListFiles(hfs, string.Empty);
                         }
@@ -121,6 +137,7 @@ public class DmgReader : IDisposable
                 foreach (var archive in Archives.Values)
                 {
                     Match m = Regex.Match(archive.Entry, @".*\.appContentsInfo\.plist$");
+
                     if (m.Success)
                     {
                         ContentsEntry = Path.GetDirectoryName(archive.Entry);
@@ -137,20 +154,19 @@ public class DmgReader : IDisposable
         catch (Exception e)
         {
             discUtilsError = e;
-            ProcessHelper.WriteLog($"[dmg] DiscUtils error: {e}");
         }
 
-        ProcessHelper.WriteLog($"[dmg] Trying managed reader (apfsOnly=false), InfoPlistDict.Count={InfoPlistDict.Count}");
+        // If DiscUtils could not find the application, the managed HFS+/APFS readers are tried.
         if (InfoPlistDict.Count == 0 && TryOpenManaged(path, apfsOnly: false))
-        {
-            ProcessHelper.WriteLog("[dmg] Managed reader succeeded (apfsOnly=false)");
             discUtilsError = null;
-        }
+
+        // A volume the managed reader could open but that contains no .app bundle is not an error either:
+        // do not log the DiscUtils failure for it.
+        if (InfoPlistDict.Count == 0 && VolumeOpened)
+            discUtilsError = null;
 
         if (discUtilsError is not null)
-        {
-            ProcessHelper.WriteLog($"[dmg] Logging DiscUtils error: {discUtilsError}");
-        }
+            ProcessHelper.WriteLog(discUtilsError.ToString());
 
         ExtractProperties();
     }
@@ -164,6 +180,7 @@ public class DmgReader : IDisposable
             }
         }
         {
+            // Many applications have only CFBundleName
             if (string.IsNullOrEmpty(DisplayName) && InfoPlistDict.TryGetValue("CFBundleName", out object value) && value is string stringValue)
             {
                 DisplayName = stringValue;
@@ -230,64 +247,66 @@ public class DmgReader : IDisposable
                 }
             }
         }
+        {
+            // No .app bundle was found (installer image): show the volume label as the name so the
+            // generic card is not empty. When an application was parsed, DisplayName is already set.
+            if (string.IsNullOrEmpty(DisplayName) && !string.IsNullOrEmpty(VolumeLabel))
+            {
+                DisplayName = VolumeLabel;
+            }
+        }
     }
 
+    // Reads the image with the managed readers (APFS, and HFS+ unless apfsOnly is set).
     private bool TryOpenManaged(string path, bool apfsOnly)
     {
         bool volumeFound = false;
 
         try
         {
-            ProcessHelper.WriteLog($"[managed-dmg] Opening image: {path}");
             using var image = UdifImage.Open(path);
-            ProcessHelper.WriteLog($"[managed-dmg] Image opened, length={image.Length}");
             using var disk = image.OpenDisk();
 
             foreach (var partition in UdifImage.FindPartitions(disk))
             {
-                ProcessHelper.WriteLog($"[managed-dmg] Partition: offset={partition.Offset}, length={partition.Length}, name={partition.Name}");
                 using var stream = new PartialStream(disk, partition.Offset, partition.Length);
 
                 if (ApfsContainer.IsApfs(stream))
                 {
-                    ProcessHelper.WriteLog("[managed-dmg] APFS detected");
                     volumeFound = true;
+                    VolumeOpened = true;
                     var container = new ApfsContainer(stream);
                     foreach (var volume in container.Volumes)
                     {
+                        if (string.IsNullOrEmpty(VolumeLabel))
+                            VolumeLabel = volume.Name;
                         if (!volume.IsEncrypted && ReadApp(volume))
-                        {
-                            ProcessHelper.WriteLog("[managed-dmg] APFS app found");
                             return true;
-                        }
                     }
                 }
                 else if (!apfsOnly)
                 {
-                    ProcessHelper.WriteLog("[managed-dmg] Trying HFS+");
                     var hfs = HfsPlusVolume.TryOpen(stream);
                     if (hfs is not null)
                     {
                         volumeFound = true;
-                        ProcessHelper.WriteLog($"[managed-dmg] HFS+ opened, name={hfs.Name}");
+                        VolumeOpened = true;
+                        if (string.IsNullOrEmpty(VolumeLabel))
+                            VolumeLabel = hfs.Name;
                         if (ReadApp(hfs))
-                        {
-                            ProcessHelper.WriteLog("[managed-dmg] HFS+ app found");
                             return true;
-                        }
-                    }
-                    else
-                    {
-                        ProcessHelper.WriteLog("[managed-dmg] HFS+ TryOpen returned null");
                     }
                 }
             }
-
-            ProcessHelper.WriteLog($"[managed-dmg] No app found, volumeFound={volumeFound}");
         }
         catch (Exception e)
         {
-            ProcessHelper.WriteLog($"[managed-dmg] EXCEPTION (volumeFound={volumeFound}): {e}");
+            // Images that this reader does not understand (e.g. ADC compressed chunks) are not an error:
+            // the DiscUtils based reader is used for them. Failures on a volume that was recognized are logged.
+            if (volumeFound)
+                ProcessHelper.WriteLog(e.ToString());
+            else
+                Debug.WriteLine(e);
         }
 
         return false;
@@ -296,10 +315,14 @@ public class DmgReader : IDisposable
     private sealed class DirectoryItem(ulong id, string path, int depth)
     {
         public ulong Id { get; } = id;
+
         public string Path { get; } = path;
+
         public int Depth { get; } = depth;
     }
 
+    // Finds the first application bundle (breadth first, so the shallowest one wins) and reads its Info.plist and icon.
+    // Everything is read here, because the image is closed when TryOpenManaged returns.
     private bool ReadApp(IDmgFileSystem fileSystem)
     {
         var queue = new Queue<DirectoryItem>();
@@ -320,11 +343,7 @@ public class DmgReader : IDisposable
                 if (entry.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
                 {
                     if (ReadApp(fileSystem, entry, entryPath))
-                    {
-                        if (string.IsNullOrEmpty(VolumeLabel))
-                            VolumeLabel = fileSystem.Name;
                         return true;
-                    }
                 }
                 else if (directory.Depth < 2 && !entry.Name.StartsWith("."))
                 {
@@ -340,31 +359,17 @@ public class DmgReader : IDisposable
     {
         var contents = fileSystem.FindChild(app.Id, "Contents");
         if (contents is null || !contents.IsDirectory)
-        {
-            ProcessHelper.WriteLog($"[managed-dmg] No Contents folder in {app.Name}");
             return false;
-        }
 
         var plist = fileSystem.FindChild(contents.Id, "Info.plist");
         if (plist is null || !plist.IsFile)
-        {
-            ProcessHelper.WriteLog($"[managed-dmg] No Info.plist in {app.Name}/Contents");
             return false;
-        }
 
         byte[] data = fileSystem.ReadFile(plist, 16 * 1024 * 1024);
-        if (data is null)
-        {
-            ProcessHelper.WriteLog($"[managed-dmg] ReadFile returned null for Info.plist");
+        if (data is null || Plist.ReadPlist(data) is not Dictionary<string, object> dict)
             return false;
-        }
 
-        if (Plist.ReadPlist(data) is not Dictionary<string, object> dict)
-        {
-            ProcessHelper.WriteLog($"[managed-dmg] Plist.ReadPlist failed");
-            return false;
-        }
-
+        // Whatever a previous (failed) attempt may have left behind is replaced.
         foreach (var archive in Archives.Values)
             archive.Dispose();
         Archives.Clear();
@@ -389,6 +394,7 @@ public class DmgReader : IDisposable
                     if (!file.IsFile || !file.Name.StartsWith($"{iconFile}.", StringComparison.OrdinalIgnoreCase))
                         continue;
 
+                    // Named like in the Info.plist, which is what ExtractProperties looks for
                     string entry = $@"{ContentsEntry}\Resources\{iconFile}{file.Name.Substring(iconFile.Length)}";
                     Archives[entry] = new DmgArchive()
                     {
