@@ -26,9 +26,9 @@ using System.Xml.Linq;
 namespace QuickLook.Plugin.AppViewer.PackageParsers.Dmg;
 
 /// <summary>
-/// Minimal reader of Apple UDIF disk images (.dmg). It supports the zero-fill, raw, zlib, bzip2 and LZFSE chunk types,
-/// which covers the images created by hdiutil (UDRW, UDZO, UDBZ, ULFO). Unsupported chunk types (LZMA, ADC)
-/// are reported with a <see cref="NotSupportedException" />, so the caller can fall back to another reader.
+/// Minimal reader of Apple UDIF disk images (.dmg). It supports the zero-fill, raw, zlib, bzip2, LZFSE and LZMA
+/// chunk types, which covers the images created by hdiutil (UDRW, UDZO, UDBZ, ULFO, ULMO). Unsupported chunk
+/// types (ADC) are reported with a <see cref="NotSupportedException" />, so the caller can fall back to another reader.
 /// </summary>
 public sealed class UdifImage : IDisposable
 {
@@ -244,10 +244,10 @@ public sealed class UdifImage : IDisposable
 
                 if (run.DiskLength == 0)
                     continue;
-                if (type != 0 && type != 1 && type != 2 && type != 0x80000005 && type != 0x80000006 && type != 0x80000007)
+                if (type != 0 && type != 1 && type != 2 && type != 0x80000005 && type != 0x80000006 && type != 0x80000007 && type != 0x80000008)
                     throw new NotSupportedException("Unsupported UDIF chunk type 0x" + type.ToString("x"));
 
-                // FIX: zero-fill runs describe empty space and are never materialised into a buffer,
+                // Zero-fill runs describe empty space and are never materialised into a buffer,
                 // so they may be arbitrarily large (hdiutil emits >100 MiB zero runs). Only runs that
                 // are actually decompressed into memory are limited.
                 if (type != 0 && type != 2 && run.DiskLength > MaxRunLength)
@@ -361,6 +361,12 @@ public sealed class UdifImage : IDisposable
             if (n != data.Length)
                 throw new InvalidDataException("LZFSE chunk has an unexpected size.");
         }
+        else if (run.Type == 0x80000008)
+        {
+            int n = UdifLzma.Decode(comp, 0, comp.Length, data, 0, data.Length);
+            if (n != data.Length)
+                throw new InvalidDataException("LZMA chunk has an unexpected size.");
+        }
 
         if (_cacheOrder.Count >= 6)
         {
@@ -391,7 +397,7 @@ public sealed class UdifImage : IDisposable
                 continue;
             }
 
-            // FIX: zero-fill runs are served without allocating a buffer for the whole run
+            // Zero-fill runs are served without allocating a buffer for the whole run
             // (a run can be hundreds of MiB of empty space).
             if (run.Type == 0 || run.Type == 2)
             {
