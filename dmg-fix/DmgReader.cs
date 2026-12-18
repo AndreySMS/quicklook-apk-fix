@@ -1,4 +1,4 @@
-﻿// Copyright © 2017-2026 QL-Win Contributors
+// Copyright © 2017-2026 QL-Win Contributors
 //
 // This file is part of QuickLook program.
 //
@@ -92,48 +92,49 @@ public class DmgReader : IDisposable
             return;
         }
 
-        using var disk = VirtualDisk.OpenDisk(path, FileAccess.Read, useAsync: false);
-        if (disk is null)
-        {
-            Debug.WriteLine($"Failed to open '{path}' as virtual disk.");
-            return;
-        }
-
         Exception discUtilsError = null;
 
         try
         {
-            // Find the first (and supposedly, only, HFS partition)
-            foreach (var volume in VolumeManager.GetPhysicalVolumes(disk))
+            // OpenDisk itself may throw (e.g. DllNotFoundException for the native lzfse library),
+            // so it is inside the try as well: the managed readers below must still get their chance.
+            using var disk = VirtualDisk.OpenDisk(path, FileAccess.Read, useAsync: false);
+            if (disk is null)
             {
-                foreach (var fileSystem in FileSystemManager.DetectFileSystems(volume))
+                Debug.WriteLine($"Failed to open '{path}' as virtual disk.");
+            }
+            else
+            {
+                // Find the first (and supposedly, only, HFS partition)
+                foreach (var volume in VolumeManager.GetPhysicalVolumes(disk))
                 {
-                    // Apple HFS+
-                    if (fileSystem.Name == "HFS+")
+                    foreach (var fileSystem in FileSystemManager.DetectFileSystems(volume))
                     {
-                        using var hfs = (HfsPlusFileSystem)fileSystem.Open(volume);
+                        // Apple HFS+
+                        if (fileSystem.Name == "HFS+")
+                        {
+                            using var hfs = (HfsPlusFileSystem)fileSystem.Open(volume);
 
-                        VolumeLabel = hfs.VolumeLabel;
-                        ListFiles(hfs, string.Empty);
+                            VolumeLabel = hfs.VolumeLabel;
+                            ListFiles(hfs, string.Empty);
+                        }
                     }
                 }
-            }
 
-            byte[] infoPlistData = null;
-
-            foreach (var archive in Archives.Values)
-            {
-                Match m = Regex.Match(archive.Entry, @".*\.app\\Contents\\Info\.plist$");
-
-                if (m.Success)
+                foreach (var archive in Archives.Values)
                 {
-                    ContentsEntry = Path.GetDirectoryName(archive.Entry);
-                    infoPlistData = archive.GetBytes();
-                    if (Plist.ReadPlist(infoPlistData) is Dictionary<string, object> dict)
+                    Match m = Regex.Match(archive.Entry, @".*\.appContentsInfo\.plist$");
+
+                    if (m.Success)
                     {
-                        InfoPlistDict = dict;
+                        ContentsEntry = Path.GetDirectoryName(archive.Entry);
+                        byte[] infoPlistData = archive.GetBytes();
+                        if (Plist.ReadPlist(infoPlistData) is Dictionary<string, object> dict)
+                        {
+                            InfoPlistDict = dict;
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -142,8 +143,9 @@ public class DmgReader : IDisposable
             discUtilsError = e;
         }
 
-        // If DiscUtils could not find the application (for example because its bzip2 decoder failed on a valid image),
-        // the managed HFS+ reader is tried. The DiscUtils error is only logged if that does not help either.
+        // If DiscUtils could not find the application (for example because its bzip2 decoder failed on a valid image,
+        // or the native lzfse library is missing), the managed HFS+/APFS readers are tried.
+        // The DiscUtils error is only logged if that does not help either.
         if (InfoPlistDict.Count == 0 && TryOpenManaged(path, apfsOnly: false))
             discUtilsError = null;
 
