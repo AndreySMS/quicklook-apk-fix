@@ -10,7 +10,9 @@
 - Если меняется несколько файлов — выдать каждый полностью и перечислить, что заменить.
 - Не предлагать «вставить строку куда-то»; пользователь сам коммитит готовые файлы.
 - Не гадать вслепую: если причина неочевидна, запросить маленькую диагностику
-  (hex/mish-дамп), а не迭代ить правки наугад.
+  (hex/mish-дамп, вывод 7-zip по содержимому), а не итератить правки наугад.
+- В финальных файлах НЕ оставлять отладочный `ProcessHelper.WriteLog`-спам: лог пишется
+  только для реальных ошибок. Для диагностики — временная версия, потом чистая.
 
 ## Что это за проект
 
@@ -39,7 +41,8 @@
   (contents → `sha`, затем `git/blobs/<sha>` с `Accept: application/vnd.github.raw`).
 - Большие файлы качать по одному за вызов; декомпрессировать только нужные чанки (лениво),
   иначе таймаут вызова (~20 с). `pip install lzfse` ~5 с.
-- Если образ слишком большой для загрузки пользователем — просить hex/mish-дамп (см. «Диагностика DMG»).
+- Если образ слишком большой для загрузки — просить вывод 7-zip по содержимому тома и
+  hex/mish-дамп (см. «Диагностика DMG»).
 
 ## Карта оверлеев: этот репозиторий → куда копируется в upstream
 
@@ -59,6 +62,8 @@
 | `apkreader-fix/*` | НЕ собирается workflow. Относится к внешней библиотеке ApkReader 2.1.0.0 (в upstream не менялась). Хранится для справки; не включать в сборку без явной просьбы. |
 
 Новые файлы внутри `dmg-fix/` подхватываются wildcard `dmg-fix/*.cs` — workflow менять не нужно.
+`DmgParser.cs` и `DmgInfoPanel.xaml.cs` (InfoPanels) НЕ перекрываем: они уже показывают
+общую карточку (имя файла, размер, дату) независимо от Info.plist.
 
 ## Суть фиксов — поведение, которое НЕЛЬЗЯ потерять при слиянии с upstream
 
@@ -75,8 +80,9 @@
     (32 MiB) только для чанков, рас пакующихся в буфер; zero отдаются нулями в `ReadDisk` без аллокации/кэша.
     `FindPartitions`: GPT, Apple partition map, «голый» том (один blkx `Whole_Disk` → offset 0 на всю длину).
   - `UdifLzma`: чанк `0x80000008` на практике = **полный XZ-контейнер (LZMA2)**, магия `FD 37 7A 58 5A 00`.
-    Декодируется `PureSharpCompress.Compressors.Xz.XZStream` (PureSharpCompress уже зависимость AppViewer;
-    им же ArchiveViewer читает `.tar.xz`). Фолбэк для старых raw-LZMA1: `LzmaRawDecoder`.
+    Декодируется через `PureSharpCompress` XZ-поток, найденный **рефлексией** (имя/видимость
+    `XZStream` в форке нестабильны → прямой `using` даёт CS0246; рефлексия по имени класса
+    `XZStream`/`XzStream` и конструктору `Stream` безопасна). Фолбэк для старых raw-LZMA1: `LzmaRawDecoder`.
     Raw-LZMA1 framing: 5 байт (1 properties + 4 LE dict) + **ведущий 0x00** + 4 байта code + payload;
     properties = `(pb*5+lp)*9+lc`. XZ-чанк может быть больше распакованного (stored block) — это нормально.
   - `LzmaRawDecoder`: self-contained порт LZMA SDK (range-coder + LZMA1), без нативных dll и чужих API.
@@ -86,6 +92,14 @@
     затем при пустом `InfoPlistDict` — `TryOpenManaged(apfsOnly: false)` (HFS+).
     Ошибка DiscUtils логируется только если managed-фолбэк не помог.
     В `ExtractProperties` фолбэк `CFBundleName`, если нет `CFBundleDisplayName`.
+  - **`DmgReader.VolumeOpened`**: ставится `true` как только managed-читалка распознала том
+    (APFS или HFS+), независимо от наличия `.app`. Если том распознан, но `.app` не найден —
+    это **валидный образ-установщик** (приложение внутри `.pkg` или вложенного `.dmg`), НЕ ошибка:
+    `Open` делает ранний возврат без DiscUtils и **без `WriteLog`**, `DmgInfoPanel` показывает
+    общую карточку (имя файла, размер, дату). `VolumeLabel` заполняется именем тома при
+    распознавании; в `ExtractProperties` фолбэк `DisplayName = VolumeLabel`, если приложения нет.
+    Это убирает ложную `NotImplementedException: Unrecognized run type 2147483656` в логе для
+    APFS/HFS+ образов без `.app` на корне.
   - `HfsPlusVolume`: читает **decmpfs-сжатые файлы** (иначе `Info.plist` в образах hdiutil не читается).
     Флаг сжатия = `ownerFlags & 0x20` (record+41); data fork = record+88, resource fork = record+168.
     **Attributes fork в заголовке тома = offset 432** (352 — allocation bitmap, НЕ он!);
@@ -126,19 +140,24 @@
 
 Предупреждение раннера «Node.js 20 is deprecated …» — информационное, на сборку не влияет.
 Внутренние API PureSharpCompress (напр. `LzmaDecoder`) могут быть internal/отсутствовать → CS0246.
-Публичные поверхности (напр. `XZStream`) безопасны; при сомнении — self-contained managed-код.
+Публичные/рефлексивные обращения безопасны; при сомнении — self-contained managed-код.
+Внимание: `ExtractProperties` использует `out object value` + `value is string stringValue` в
+ОТДЕЛЬНЫХ блоках `{ }` — без скобок будет CS0128 (повторное объявление `stringValue`).
 
 ## Установка и регрессионная проверка
 
 Установка: заменить `%LOCALAPPDATA%\QuickLook\Plugins\<Plugin>\` содержимым артефакта,
-полностью выйти из QuickLook (трей) и запустить снова.
+полностью выйти из QuickLook (трей) и запустить снова. Если DLL не обновляется — удалить
+папку плагина целиком и распаковать артефакт заново.
 Проверять после каждой пересборки:
 - APK с не-png иконкой (webp/xml/отсутствует) → карточка с метаданными, не пустая и не «Preview failed».
 - `.xapk / .apks / .apkm` → отображаются как APK.
 - `!!OK_ComfortFiles v1.22.0.dmg` (GPT + APFS, LZFSE) → имя/версия/иконка читаются.
 - `!!_BAD_ComfortFiles v1.23.0.dmg` (голый HFS+, LZFSE, большой zero-run, decmpfs) →
   имя/версия/иконка читаются, в логе НЕТ `DllNotFoundException: lzfse`.
-- Образ с ULMO/XZ-чанками → читается, в логе НЕТ `NotImplementedException: Unrecognized run type 2147483656`.
+- Образ с ULMO/XZ-чанками (APFS) → читается, в логе НЕТ `NotImplementedException: Unrecognized run type 2147483656`.
+- `!!_BAD_ParallelsDesktopBusiness v27.2.0-58772b.dmg` (APFS, XZ, **без .app** — установщик) →
+  общая карточка (имя файла, размер, дата, имя тома), в логе **НЕТ** записей.
 - Обычный HFS+ DMG без сжатия → как раньше.
 - RAR с «Encrypt file names» → надпись про пароль, БЕЗ записи в лог; RAR без шифрования имён → обычный список.
 - `.cap` BIOS → не картинка; `.cap` Phase One RAW → картинка.
@@ -152,6 +171,8 @@
 
 - Пустая карточка + лог DiscUtils = managed-фолбэк не смог; ищи причину в managed-пути
   (Parse/том/decmpfs/декодер), а не в нативных dll.
+- Пустая карточка БЕЗ лога и без имени приложения = том открыт, но `.app` нет (установщик) →
+  это ожидаемо (VolumeOpened), общая карточка корректна.
 - Трейлер `koly` = последние 512 байт; `dataFork`=BE64@24, `xmlOffset`=BE64@216, `xmlLength`=BE64@224.
 - XML-plist → `resource-fork` → `blkx` (массив dict, `Data`=base64 `mish`).
   mish: firstSector BE64@8, dataStart BE64@24, count BE32@200; записи по 40 байт с 204:
@@ -163,7 +184,8 @@
 - **Framing LZMA-чанка: первые байты `FD 37 7A 58 5A 00` = XZ-контейнер (LZMA2), НЕ raw-LZMA1.**
   raw-LZMA1 (фолбэк): байт0=props(часто 5d), байты1–4=dict LE, байт5=0x00, байты6–9=code.
 - decmpfs: заголовок `cmpf` + type LE32 + size LE64; типы/расположение — см. раздел фиксов.
-- Если образ большой — попросить у пользователя дамп этим PowerShell (путь подставить):
+- Если образ большой — попросить вывод 7-zip по содержимому тома (есть ли `.app` на корне) и
+  дамп этим PowerShell (путь подставить):
 
 ```powershell
 $p = 'C:\path\to\image.dmg'
@@ -190,31 +212,3 @@ foreach($m in [regex]::Matches($xml,'<data>([\s\S]*?)</data>')){
 }
 if($null -ne $firstComp){ $h=ReadAt $firstComp 48; Write-Host ("first comp bytes: "+(($h|ForEach-Object{$_.ToString('x2')}) -join ' ')) }
 $fs.Close()
-```
-
-## Процедура обновления upstream (типовая задача «обнови до v4.6.0-N-gXXXXXXX»)
-
-1. Прочитать текущий `ref:` из трёх workflow — базовый полный SHA для сравнения.
-2. Получить полный SHA нового коммита через API (`commits/<short>` → `sha`).
-3. Сравнить `https://api.github.com/repos/QL-Win/QuickLook/compare/<base>...<new>` →
-   отфильтровать `files[].filename` по AppViewer / ArchiveViewer / ImageViewer.
-4. Правила:
-   - Менялись только `.csproj`/`.xaml`/`Translations.config`/новые upstream-файлы → наши `.cs` НЕ трогать.
-   - Менялся `.cs`, который мы перекрываем → СНАЧАЛА перенести изменения upstream В НАШУ копию,
-     сохранив поведение фиксов; показать полные обновлённые файлы; только потом обновлять `ref:`.
-5. Обновить во ВСЕХ трёх workflow: `ref:` на новый полный SHA и комментарии версии
-   (шапка + имя шага checkout) на `v4.6.0-N-g<shortsha>`. Больше нигде версия не хранится.
-6. Закоммитить; запустить все три workflow (Run workflow или
-   `POST /repos/AndreySMS/quicklook-apk-fix/actions/workflows/<file>/dispatches`, `ref: main`);
-   сообщить результаты и имена артефактов; напомнить про установку и регрессию.
-
-## Стиль и ограничения
-
-- Минимальные диффы относительно upstream; стиль upstream (file-scoped namespaces,
-  collection expressions `[]`, ранние return).
-- Не добавлять нативные зависимости (LZFSE/LZVN/LZMA/XZ/bzip2 — только managed-код).
-- Не отправлять PR автору; не менять лицензионные шапки.
-- Не коммитить собранные DLL/артефакты в репозиторий.
-- Историческая справка: совместимость проверялась вплоть до v4.6.0-55-gfe5fe730
-  (включая upstream selectable metadata); DMG-фиксы (zero-run, decmpfs, XZ/ULMO) добавлены позже.
-  Текущий pin может быть новее — смотреть workflow.
