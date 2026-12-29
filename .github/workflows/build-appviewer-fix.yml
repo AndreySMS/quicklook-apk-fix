@@ -1,9 +1,8 @@
 name: build-appviewer-fix
-# Builds the AppViewer plugin of QuickLook 4.6.0-62-gf6843140 with all fixes:
+# Builds the AppViewer plugin of QuickLook 4.6.0-101-g8426cb71 with all fixes:
 # - fix/         APK/AAB: no more empty card when the app icon is not a .png; missing targetSdkVersion
-# - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2 compressed images (managed readers, no native lzfse.dll needed)
+# - dmg-fix/     DMG: APFS volumes, LZFSE/bzip2/XZ compressed images (managed readers, no native dlls needed)
 # - bundle-fix/  .xapk / .apks / .apkm bundles are shown like APK files
-# Upstream changes included: selectable metadata (PR #1722/#1282)
 on:
   workflow_dispatch:
 
@@ -11,11 +10,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0-62-gf6843140 (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0-101-g8426cb71 (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: f6843140801b72e27bb7a63760a563aa6e7b63de
+          ref: 8426cb714eadd98c67c7432cdf21c322e5176d8e
           submodules: recursive
           fetch-depth: 0
 
@@ -39,7 +38,6 @@ jobs:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      # The packages are restored by the /restore switch of this command (the solution is QuickLook.slnx in this version).
       - name: Build only the AppViewer plugin
         shell: pwsh
         run: |
