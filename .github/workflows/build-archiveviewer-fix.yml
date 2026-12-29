@@ -22,6 +22,18 @@ jobs:
         with:
           path: fix-repo
 
+      - name: Fix GitVersion.cs (SHA is not a valid AssemblyVersion format)
+        shell: pwsh
+        run: |
+          $version = "4.6.0.101"
+          $content = @"
+  using System.Reflection;
+  [assembly: AssemblyVersion("$version")]
+  [assembly: AssemblyFileVersion("$version")]
+  "@
+          Set-Content -Path "GitVersion.cs" -Value $content -Encoding UTF8
+          Get-Content GitVersion.cs
+
       - name: Apply the fixes
         shell: pwsh
         run: |
