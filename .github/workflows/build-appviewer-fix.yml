@@ -41,25 +41,4 @@ jobs:
           Copy-Item fix-repo/bundle-fix/BundleParser.cs "$plugin/PackageParsers/Apk" -Force
           Copy-Item fix-repo/bundle-fix/ApiLevel.cs "$plugin/PackageParsers/Apk" -Force
           Copy-Item fix-repo/bundle-fix/Plugin.cs "$plugin/Plugin.cs" -Force
-          Copy-Item fix-repo/bundle-fix/ApkInfoPanel.xaml.cs "$plugin/InfoPanels/ApkInfoPanel.xaml.cs" -Force
-          Get-ChildItem "$plugin/PackageParsers/Apk", "$plugin/PackageParsers/Dmg" | Select-Object Name, Length
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v3
-
-      - name: Build only the AppViewer plugin
-        shell: pwsh
-        run: |
-          $root = (Get-Location).Path + "\"
-          msbuild QuickLook.Plugin\QuickLook.Plugin.AppViewer\QuickLook.Plugin.AppViewer.csproj /restore /m /p:Configuration=Release "/p:SolutionDir=$root"
-
-      - name: Show result
-        shell: pwsh
-        run: Get-ChildItem Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer | Select-Object Name, Length, LastWriteTime
-
-      - name: Upload the plugin
-        uses: actions/upload-artifact@v4
-        with:
-          name: QuickLook.Plugin.AppViewer-fixed
-          path: Build/Release/QuickLook.Plugin/QuickLook.Plugin.AppViewer/
-          if-no-files-found: error
+          Copy-Item fix-repo/bundle-fix/ApkInfoPanel.xaml.cs
