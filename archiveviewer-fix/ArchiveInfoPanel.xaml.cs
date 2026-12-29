@@ -88,15 +88,11 @@ public partial class ArchiveInfoPanel : UserControl, IDisposable, INotifyPropert
             }
             catch (CryptographicException e) when (e.Message.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                // WinRAR's "Encrypt file names" option encrypts the archive headers themselves,
-                // so the entry list cannot be read at all without the password.
-                // This is an expected situation, not a failure: do not write it to the log and
-                // show a clear message instead of "Preview failed. See log for more details."
+                // RAR/7z with "Encrypt file names": this is a normal situation, not an error.
+                // Do not write to log; show a clear message and return BEFORE setting LoadPercent = 100
+                // (otherwise the loading grid disappears).
                 Debug.WriteLine(e);
-                Dispatcher.Invoke(() =>
-                {
-                    lblLoading.Content = "Password-protected archive (file names are encrypted)";
-                });
+                Dispatcher.Invoke(() => { lblLoading.Content = "Password-protected archive (file names are encrypted)"; });
                 return;
             }
             catch (Exception e)
@@ -151,9 +147,11 @@ public partial class ArchiveInfoPanel : UserControl, IDisposable, INotifyPropert
         using var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
         // ReaderFactory is slow... so limit its usage
-        string[] useReader = [".tar.gz", ".tgz", ".tar.bz2", ".tar.lz", ".tar.xz"];
-
-        if (useReader.Any(path.ToLower().EndsWith))
+        if (path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".tar.lz", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase))
         {
             var reader = ReaderFactory.Open(fileStream, new ChardetReaderOptions());
 
@@ -230,9 +228,9 @@ public partial class ArchiveInfoPanel : UserControl, IDisposable, INotifyPropert
         if (string.IsNullOrEmpty(path))
             return [];
 
-        var frags = path.Split('\\', '/').Where(f => !string.IsNullOrEmpty(f)).ToArray();
+        var frags = path.Split('', '/').Where(f => !string.IsNullOrEmpty(f)).ToArray();
 
-        return [.. frags.Select((s, i) => frags.Take(i + 1).Aggregate((a, b) => a + "\\" + b))];
+        return [.. frags.Select((s, i) => frags.Take(i + 1).Aggregate((a, b) => a + "" + b))];
     }
 
     [NotifyPropertyChangedInvocator]
