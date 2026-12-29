@@ -228,9 +228,11 @@ public partial class ArchiveInfoPanel : UserControl, IDisposable, INotifyPropert
         if (string.IsNullOrEmpty(path))
             return [];
 
-        var frags = path.Split('', '/').Where(f => !string.IsNullOrEmpty(f)).ToArray();
+        // FIX: upstream has path.Split('', '/') which is CS1011 (empty char literal).
+        // GitHub ate the backslash character. The correct split is by backslash and forward slash.
+        var frags = path.Split('\\', '/').Where(f => !string.IsNullOrEmpty(f)).ToArray();
 
-        return [.. frags.Select((s, i) => frags.Take(i + 1).Aggregate((a, b) => a + "" + b))];
+        return [.. frags.Select((s, i) => frags.Take(i + 1).Aggregate((a, b) => a + "\\" + b))];
     }
 
     [NotifyPropertyChangedInvocator]
