@@ -14,7 +14,7 @@ jobs:
           repository: QL-Win/QuickLook
           ref: 8426cb714eadd98c67c7432cdf21c322e5176d8e
           submodules: recursive
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Check out this repository (fixed files)
         uses: actions/checkout@v4
