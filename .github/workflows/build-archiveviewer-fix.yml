@@ -1,5 +1,5 @@
 name: build-archiveviewer-fix
-# Builds the ArchiveViewer plugin of QuickLook 4.6.0-101-g8426cb71 with the fix:
+# Builds the ArchiveViewer plugin of QuickLook 4.6.0-103-g254ba53a with the fix:
 # - archiveviewer-fix/ RAR/7z with "Encrypt file names": show a clear message
 #   instead of "Preview failed. See log for more details."
 on:
@@ -9,11 +9,11 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out QuickLook 4.6.0-101-g8426cb71 (official sources, the version that is installed)
+      - name: Check out QuickLook 4.6.0-103-g254ba53a (official sources, the version that is installed)
         uses: actions/checkout@v4
         with:
           repository: QL-Win/QuickLook
-          ref: 8426cb714eadd98c67c7432cdf21c322e5176d8e
+          ref: 254ba53a34d4e4a31317e9a8334bc5ca64764057
           submodules: recursive
           fetch-depth: 1
 
@@ -25,13 +25,10 @@ jobs:
       - name: Fix GitVersion.cs (SHA is not a valid AssemblyVersion format)
         shell: pwsh
         run: |
-          $version = "4.6.0.101"
-          $content = @"
-  using System.Reflection;
-  [assembly: AssemblyVersion("$version")]
-  [assembly: AssemblyFileVersion("$version")]
-  "@
+          $version = "4.6.0.103"
+          $content = "using System.Reflection;`n[assembly: AssemblyVersion(`"$version`")]`n[assembly: AssemblyFileVersion(`"$version`")]"
           Set-Content -Path "GitVersion.cs" -Value $content -Encoding UTF8
+          Write-Host "GitVersion.cs content:"
           Get-Content GitVersion.cs
 
       - name: Apply the fixes
