@@ -27,6 +27,7 @@ jobs:
           $version = "4.6.0.103"
           $content = "using System.Reflection;`n[assembly: AssemblyVersion(`"$version`")]`n[assembly: AssemblyFileVersion(`"$version`")]"
           Set-Content -Path "GitVersion.cs" -Value $content -Encoding UTF8
+          Set-ItemProperty -Path "GitVersion.cs" -Name IsReadOnly -Value $true
           Write-Host "GitVersion.cs content:"
           Get-Content GitVersion.cs
 
